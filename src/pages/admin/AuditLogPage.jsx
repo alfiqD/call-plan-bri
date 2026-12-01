@@ -20,9 +20,18 @@ const actionLabels = {
   [AUDIT_ACTIONS.CREATE_JADWAL]: 'Buat Jadwal',
   [AUDIT_ACTIONS.UPDATE_JADWAL]: 'Ubah Jadwal',
   [AUDIT_ACTIONS.DELETE_JADWAL]: 'Hapus Jadwal',
-  [AUDIT_ACTIONS.CHECK_IN_VISIT]: 'Check-in GPS',
+  [AUDIT_ACTIONS.CHECK_IN_VISIT]: 'Update Kunjungan',
+  [AUDIT_ACTIONS.EXECUTE_VISIT]: 'Hasil Execute',
+  check_in_visit: 'Update Kunjungan',
+  check_in_completed: 'Update Kunjungan',
+  check_in: 'Update Kunjungan',
+  [AUDIT_ACTIONS.COMPLETE_VISIT]: 'Kunjungan Selesai',
+  [AUDIT_ACTIONS.COMPLETE_VISIT_ADMINISTRATION]: 'Kunjungan Selesai',
+  visit_administration_completed: 'Kunjungan Selesai',
+  visit_completed: 'Kunjungan Selesai',
   [AUDIT_ACTIONS.RESCHEDULE_VISIT]: 'Reschedule',
   [AUDIT_ACTIONS.UNMET_VISIT]: 'Tidak Ditemui',
+  [AUDIT_ACTIONS.CANCEL_VISIT]: 'Kunjungan Dibatalkan',
   [AUDIT_ACTIONS.CREATE_FOLLOW_UP]: 'Buat Follow-up',
   [AUDIT_ACTIONS.UPDATE_FOLLOW_UP]: 'Ubah Follow-up',
   [AUDIT_ACTIONS.COMPLETE_FOLLOW_UP]: 'Selesaikan Follow-up',
@@ -43,8 +52,17 @@ const actionBadgeColors = {
   [AUDIT_ACTIONS.UPDATE_JADWAL]: 'bg-blue-50 text-[#00529b] border-blue-200',
   [AUDIT_ACTIONS.DELETE_JADWAL]: 'bg-rose-50 text-rose-700 border-rose-200',
   [AUDIT_ACTIONS.CHECK_IN_VISIT]: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  [AUDIT_ACTIONS.EXECUTE_VISIT]: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  check_in_visit: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  check_in_completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  check_in: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  [AUDIT_ACTIONS.COMPLETE_VISIT]: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  [AUDIT_ACTIONS.COMPLETE_VISIT_ADMINISTRATION]: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  visit_administration_completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  visit_completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   [AUDIT_ACTIONS.RESCHEDULE_VISIT]: 'bg-amber-50 text-amber-700 border-amber-200',
   [AUDIT_ACTIONS.UNMET_VISIT]: 'bg-rose-50 text-rose-700 border-rose-200',
+  [AUDIT_ACTIONS.CANCEL_VISIT]: 'bg-slate-100 text-slate-600 border-slate-200',
   [AUDIT_ACTIONS.CREATE_FOLLOW_UP]: 'bg-blue-50 text-[#00529b] border-blue-200',
   [AUDIT_ACTIONS.UPDATE_FOLLOW_UP]: 'bg-blue-50 text-[#00529b] border-blue-200',
   [AUDIT_ACTIONS.COMPLETE_FOLLOW_UP]: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -213,7 +231,7 @@ function AuditLogPage({ isAdmin, onNavigate }) {
               <option value={AUDIT_ACTIONS.UPDATE_NASABAH}>Ubah Nasabah</option>
               <option value={AUDIT_ACTIONS.DELETE_NASABAH}>Hapus Nasabah</option>
               <option value={AUDIT_ACTIONS.CREATE_JADWAL}>Buat Jadwal</option>
-              <option value={AUDIT_ACTIONS.CHECK_IN_VISIT}>Check-in GPS</option>
+              <option value={AUDIT_ACTIONS.CHECK_IN_VISIT}>Update Kunjungan</option>
               <option value={AUDIT_ACTIONS.RESCHEDULE_VISIT}>Reschedule</option>
               <option value={AUDIT_ACTIONS.CREATE_FOLLOW_UP}>Buat Follow-up</option>
               <option value={AUDIT_ACTIONS.COMPLETE_FOLLOW_UP}>Selesaikan Follow-up</option>

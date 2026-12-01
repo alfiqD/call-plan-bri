@@ -373,7 +373,7 @@ function CustomerForm({ customer, onClose, onSubmit }) {
         {addressLookup && <p className="text-[11px] leading-4 text-slate-500" role="status">{addressLookup}</p>}
         <details open={Boolean(form.latitude || form.longitude)} className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
           <summary className="cursor-pointer text-xs font-semibold text-slate-700">
-            Koordinat GPS Nasabah <span className="font-normal text-slate-400">(Wajib untuk check-in kunjungan)</span>
+            Koordinat lokasi nasabah <span className="font-normal text-slate-400">(Digunakan untuk pemetaan dan navigasi rute)</span>
           </summary>
           <p className="mb-3 mt-1.5 text-[11px] leading-4 text-slate-500">
             Titik koordinat dapat dicari otomatis dari alamat atau ditentukan langsung melalui peta.

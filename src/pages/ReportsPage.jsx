@@ -1,7 +1,12 @@
 import { useMemo, useState } from 'react'
-import { CalendarCheck2, CalendarDays, Search, UsersRound } from 'lucide-react'
+import { CalendarCheck2, CalendarClock, CalendarDays, Layers, Search, UsersRound } from 'lucide-react'
 import StatusBadge from '../components/StatusBadge'
 import { formatDate, getCustomer, localDateKey } from '../data/workspace'
+import {
+  calculateProcessMetrics,
+  getMeetingOutcome,
+  resolveVisitCompletionDate,
+} from '../services/visitMetrics'
 
 const monthStart = () => {
   const date = new Date()
@@ -9,10 +14,32 @@ const monthStart = () => {
   return localDateKey(date)
 }
 
+const monthEnd = () => {
+  const date = new Date()
+  date.setMonth(date.getMonth() + 1, 0)
+  return localDateKey(date)
+}
+
+function formatDateTime(iso) {
+  if (!iso) return null
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso))
+  } catch {
+    return iso
+  }
+}
+
 const TONE = {
   blue: { icon: 'text-[#00529b]', accent: '#00529b', value: 'text-slate-900' },
   emerald: { icon: 'text-emerald-600', accent: '#059669', value: 'text-emerald-700' },
   amber: { icon: 'text-amber-600', accent: '#d97706', value: 'text-amber-700' },
+  sky: { icon: 'text-sky-600', accent: '#0284c7', value: 'text-sky-700' },
 }
 
 function MetricCard({ label, value, helper, icon: Icon, tone = 'blue', featured = false }) {
@@ -63,25 +90,53 @@ function SectionHeader({ icon: Icon, title, subtitle, trailing }) {
   )
 }
 
-function ReportsPage({ customers, appointments }) {
+function ReportsPage({ customers = [], appointments = [], processes = [] }) {
   const [fromDate, setFromDate] = useState(monthStart)
-  const [toDate, setToDate] = useState(localDateKey())
+  const [toDate, setToDate] = useState(monthEnd)
   const [statusFilter, setStatusFilter] = useState('Semua status')
   const [query, setQuery] = useState('')
 
+  const processById = useMemo(() => {
+    const map = new Map()
+    for (const proc of processes) {
+      map.set(String(proc.id), proc)
+    }
+    return map
+  }, [processes])
+
   const reportAppointments = useMemo(() => appointments
-    .filter((appointment) => appointment.date >= fromDate && appointment.date <= toDate)
-    .filter((appointment) => statusFilter === 'Semua status' || appointment.status === statusFilter)
+    .filter((appointment) => {
+      const inScheduledRange = appointment.date >= fromDate && appointment.date <= toDate
+      if (inScheduledRange) return true
+      if (appointment.status === 'Selesai') {
+        const completedDate = resolveVisitCompletionDate(appointment)
+        return Boolean(completedDate && completedDate >= fromDate && completedDate <= toDate)
+      }
+      return false
+    })
+    .filter((appointment) => {
+      if (statusFilter === 'Semua status') return true
+      return getMeetingOutcome(appointment) === statusFilter
+    })
     .filter((appointment) => {
       const customer = getCustomer(customers, appointment.customerId)
-      return `${customer?.name || ''} ${appointment.purpose} ${customer?.address || ''}`.toLowerCase().includes(query.toLowerCase())
+      const proc = appointment.processId ? processById.get(String(appointment.processId)) : null
+      return `${customer?.name || ''} ${appointment.purpose} ${appointment.notes || ''} ${proc?.title || ''} ${customer?.address || ''}`
+        .toLowerCase()
+        .includes(query.toLowerCase())
     })
     .sort((first, second) => `${second.date}${second.time}`.localeCompare(`${first.date}${first.time}`)),
-    [appointments, customers, fromDate, query, statusFilter, toDate])
+    [appointments, customers, fromDate, processById, query, statusFilter, toDate])
 
   const completedCount = reportAppointments.filter((appointment) => appointment.status === 'Selesai').length
-  const rescheduledCount = reportAppointments.filter((appointment) => appointment.status === 'Reschedule').length
-  const completionRate = reportAppointments.length ? Math.round((completedCount / reportAppointments.length) * 100) : 0
+  const followUpCount = reportAppointments.filter((appointment) => getMeetingOutcome(appointment) === 'Follow Up').length
+  const rescheduledCount = reportAppointments.filter((appointment) => getMeetingOutcome(appointment) === 'Reschedule').length
+  const executeCount = reportAppointments.filter((appointment) => appointment.status === 'Execute').length
+
+  const processMetrics = useMemo(
+    () => calculateProcessMetrics(processes, reportAppointments, { start: fromDate, end: toDate }),
+    [processes, reportAppointments, fromDate, toDate]
+  )
 
   return (
     <div className="space-y-5">
@@ -96,11 +151,11 @@ function ReportsPage({ customers, appointments }) {
               Status Kunjungan
             </h2>
             <span className="inline-flex items-center rounded-full border border-[#00529b]/20 bg-[#eaf3fb] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#00529b]">
-              {reportAppointments.length} data
+              {reportAppointments.length} pertemuan
             </span>
           </div>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            Rekapitulasi status dan riwayat kunjungan nasabah
+            Rekam jejak seluruh aktivitas pertemuan nasabah (Terjadwal, Follow Up, Execute, Selesai, Reschedule, Tidak Ditemui, dan Batal)
           </p>
         </div>
       </div>
@@ -131,26 +186,26 @@ function ReportsPage({ customers, appointments }) {
           </label>
 
           <label className="form-label">
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">Status Kunjungan</span>
+            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">Status Pertemuan</span>
             <select
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
               className="form-control py-1 text-xs"
             >
-              {['Semua status', 'Terjadwal', 'Execute', 'Selesai', 'Reschedule', 'Tidak ditemui', 'Dibatalkan'].map((status) => (
+              {['Semua status', 'Terjadwal', 'Follow Up', 'Execute', 'Selesai', 'Reschedule', 'Tidak ditemui', 'Batal'].map((status) => (
                 <option key={status}>{status}</option>
               ))}
             </select>
           </label>
 
           <label className="form-label">
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">Pencarian Nasabah</span>
+            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">Pencarian Nasabah / Catatan</span>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Cari nama atau tujuan..."
+                placeholder="Cari nasabah, tujuan, atau catatan..."
                 className="form-control py-1 pl-8 text-xs"
                 aria-label="Cari riwayat kunjungan"
               />
@@ -160,24 +215,31 @@ function ReportsPage({ customers, appointments }) {
       </section>
 
       {/* ── KPI Stat Cards ──────────────────────────────────────────── */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
-          label="Total Kunjungan"
+          label="Total Pertemuan"
           value={reportAppointments.length}
-          helper={`${formatDate(fromDate, { day: 'numeric', month: 'short' })} – ${formatDate(toDate, { day: 'numeric', month: 'short', year: 'numeric' })}`}
+          helper={`${processMetrics.totalProcessCount} rangkaian · ${executeCount} Execute`}
           icon={CalendarDays}
           tone="blue"
           featured
         />
         <MetricCard
-          label="Kunjungan Selesai"
+          label="Pertemuan Selesai"
           value={completedCount}
-          helper={`${completionRate}% tingkat penyelesaian`}
+          helper={`${processMetrics.completedProcessCount} rangkaian tuntas`}
           icon={CalendarCheck2}
           tone="emerald"
         />
         <MetricCard
-          label="Perlu Reschedule"
+          label="Hasil Follow Up"
+          value={followUpCount}
+          helper="Pertemuan lanjutan"
+          icon={CalendarClock}
+          tone="sky"
+        />
+        <MetricCard
+          label="Reschedule"
           value={rescheduledCount}
           helper="Penjadwalan ulang"
           icon={UsersRound}
@@ -189,6 +251,10 @@ function ReportsPage({ customers, appointments }) {
       <div className="space-y-3 md:hidden">
         {reportAppointments.length > 0 ? reportAppointments.map((appointment) => {
           const customer = getCustomer(customers, appointment.customerId)
+          const proc = appointment.processId ? processById.get(String(appointment.processId)) : null
+          const outcome = getMeetingOutcome(appointment)
+          const cleanNote = (appointment.notes || '').replace(/^\[Follow Up\]\s*/i, '').trim()
+
           return (
             <article
               key={appointment.id}
@@ -197,24 +263,34 @@ function ReportsPage({ customers, appointments }) {
               <div className="p-3.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-[13px] font-semibold text-slate-900">
-                      {customer?.name || 'Nasabah dihapus'}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-[13px] font-semibold text-slate-900">
+                        {customer?.name || 'Nasabah dihapus'}
+                      </p>
+                      {appointment.meetingSequence && (
+                        <span className="rounded bg-[#eaf3fb] px-1.5 py-0.5 text-[9.5px] font-bold text-[#00529b]">
+                          Pertemuan #{appointment.meetingSequence}
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-0.5 font-mono text-[10.5px] tabular-nums text-slate-400">
                       {formatDate(appointment.date)} · {appointment.time}
+                      {appointment.rmName && ` · ${appointment.rmName}`}
                     </p>
                   </div>
-                  <StatusBadge status={appointment.status} />
+                  <StatusBadge status={outcome} />
                 </div>
                 <div className="mt-2.5 space-y-1 border-t border-slate-100 pt-2 text-xs text-slate-600">
-                  <p className="font-medium text-slate-800">{appointment.purpose}</p>
-                  <p className="truncate text-[11px] text-slate-500">{customer?.address || 'Alamat belum tersedia'}</p>
-                  {customer?.phone && (
-                    <p className="text-[11px] text-slate-500">Tel: {customer.phone}</p>
+                  <p className="font-medium text-slate-800">{proc?.title || appointment.purpose}</p>
+                  {cleanNote && <p className="text-[11px] italic text-slate-600">"{cleanNote}"</p>}
+                  {appointment.nextVisitDate && (
+                    <p className="text-[10.5px] font-medium text-[#00529b]">
+                      Tindak lanjut: {formatDate(appointment.nextVisitDate)}
+                    </p>
                   )}
-                  {appointment.checkInDistanceMeters != null && (
-                    <p className="font-mono text-[10.5px] font-semibold text-emerald-600">
-                      GPS Check-in: ±{appointment.checkInDistanceMeters}m
+                  {appointment.completedAt && (
+                    <p className="text-[10.5px] text-emerald-700">
+                      Selesai: {formatDateTime(appointment.completedAt)}
                     </p>
                   )}
                 </div>
@@ -224,7 +300,7 @@ function ReportsPage({ customers, appointments }) {
         }) : (
           <div className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white p-8 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <CalendarDays size={20} className="text-slate-300" />
-            <p className="text-[11.5px] text-slate-400">Belum ada riwayat kunjungan pada filter ini.</p>
+            <p className="text-[11.5px] text-slate-400">Belum ada riwayat pertemuan pada filter ini.</p>
           </div>
         )}
       </div>
@@ -233,17 +309,18 @@ function ReportsPage({ customers, appointments }) {
       <section className="hidden overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block">
         <SectionHeader
           icon={CalendarDays}
-          title="Riwayat Kunjungan"
-          subtitle={`${reportAppointments.length} agenda ditemukan pada periode terpilih`}
+          title="Riwayat Seluruh Pertemuan"
+          subtitle={`${reportAppointments.length} pertemuan ditemukan pada periode terpilih`}
         />
 
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/60 text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500">
-                <th className="px-5 py-2.5">Tanggal / Waktu</th>
-                <th className="px-4 py-2.5">Nasabah</th>
-                <th className="px-4 py-2.5">Tujuan &amp; Lokasi</th>
+                <th className="px-5 py-2.5">Tanggal / Urutan</th>
+                <th className="px-4 py-2.5">Nasabah &amp; RM</th>
+                <th className="px-4 py-2.5">Rangkaian &amp; Catatan Pertemuan</th>
+                <th className="px-4 py-2.5">Tindak Lanjut / Selesai</th>
                 <th className="px-4 py-2.5">Status</th>
               </tr>
             </thead>
@@ -251,6 +328,10 @@ function ReportsPage({ customers, appointments }) {
               {reportAppointments.length > 0 ? (
                 reportAppointments.map((appointment) => {
                   const customer = getCustomer(customers, appointment.customerId)
+                  const proc = appointment.processId ? processById.get(String(appointment.processId)) : null
+                  const outcome = getMeetingOutcome(appointment)
+                  const cleanNote = (appointment.notes || '').replace(/^\[Follow Up\]\s*/i, '').trim()
+
                   return (
                     <tr key={appointment.id} className="group transition-colors hover:bg-[#f9fbfe]">
                       <td className="whitespace-nowrap px-5 py-3">
@@ -258,26 +339,59 @@ function ReportsPage({ customers, appointments }) {
                           {formatDate(appointment.date)}
                         </p>
                         <p className="font-mono text-[10.5px] tabular-nums text-slate-400">{appointment.time}</p>
+                        {appointment.meetingSequence && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded bg-[#eaf3fb] px-1.5 py-0.5 text-[9.5px] font-bold text-[#00529b]">
+                            <Layers size={9} /> Pertemuan #{appointment.meetingSequence}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <p className="text-[12.5px] font-semibold text-slate-900">{customer?.name || 'Nasabah dihapus'}</p>
-                        <p className="text-[10.5px] text-slate-400">{customer?.phone || '-'}</p>
+                        <p className="text-[10.5px] text-slate-500">
+                          {appointment.rmName || (appointment.rmId ? `RM #${String(appointment.rmId).slice(0, 6)}` : '-')}
+                        </p>
                       </td>
-                      <td className="max-w-[280px] px-4 py-3">
-                        <p className="text-[12px] font-medium text-slate-800">{appointment.purpose}</p>
-                        <p className="truncate text-[10.5px] text-slate-400">{customer?.address || '-'}</p>
+                      <td className="max-w-[300px] px-4 py-3">
+                        <p className="text-[12px] font-medium text-slate-800">
+                          {proc?.title || appointment.purpose}
+                        </p>
+                        {cleanNote ? (
+                          <p className="mt-0.5 line-clamp-2 text-[11px] italic text-slate-600">"{cleanNote}"</p>
+                        ) : (
+                          <p className="mt-0.5 text-[10.5px] text-slate-400">Belum ada catatan hasil.</p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-[11px]">
+                        {appointment.nextVisitDate && (
+                          <p className="font-medium text-[#00529b]">
+                            Lanjut: {formatDate(appointment.nextVisitDate)}
+                          </p>
+                        )}
+                        {appointment.executedAt && (
+                          <p className="text-indigo-700">
+                            Execute: {formatDateTime(appointment.executedAt)}
+                          </p>
+                        )}
+                        {appointment.completedAt && (
+                          <p className="text-emerald-700">
+                            Tercatat: {formatDateTime(appointment.completedAt)}
+                          </p>
+                        )}
+                        {!appointment.nextVisitDate && !appointment.executedAt && !appointment.completedAt && (
+                          <span className="text-slate-400">-</span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
-                        <StatusBadge status={appointment.status} />
+                        <StatusBadge status={outcome} />
                       </td>
                     </tr>
                   )
                 })
               ) : (
                 <tr>
-                  <td colSpan={4} className="py-12 text-center">
+                  <td colSpan={5} className="py-12 text-center">
                     <CalendarDays className="mx-auto mb-1.5 size-8 text-slate-300" />
-                    <p className="text-xs text-slate-400">Belum ada riwayat kunjungan pada filter ini.</p>
+                    <p className="text-xs text-slate-400">Belum ada riwayat pertemuan pada filter ini.</p>
                   </td>
                 </tr>
               )}

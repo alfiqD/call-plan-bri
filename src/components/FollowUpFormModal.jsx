@@ -1,11 +1,13 @@
-import { useState } from 'react'
-import { Link2, LoaderCircle } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Layers, Link2, LoaderCircle } from 'lucide-react'
 import Modal from './Modal'
 import { FOLLOW_UP_PRIORITIES, FOLLOW_UP_TYPES } from '../services/followUp'
 import { localDateKey } from '../data/workspace'
 
 function FollowUpFormModal({
   customers = [],
+  processes = [],
+  appointments = [],
   followUp = null,
   preselectedCustomer = null,
   appointment = null,
@@ -20,9 +22,11 @@ function FollowUpFormModal({
   const [form, setForm] = useState({
     customerId: defaultCustomerId,
     appointmentId: followUp?.appointmentId || appointment?.id || null,
+    processId: followUp?.processId || appointment?.processId || '',
+    processTitle: '',
     date: defaultDate,
     time: defaultTime,
-    type: followUp?.type || 'Telepon',
+    type: followUp?.type || 'Pertemuan/Kunjungan Ulang',
     priority: followUp?.priority || 'Normal',
     notes: followUp?.notes || '',
     status: followUp?.status || 'Belum Dilakukan',
@@ -35,9 +39,28 @@ function FollowUpFormModal({
   const selectedCustomer = preselectedCustomer
     || customers.find((c) => String(c.id) === String(form.customerId))
 
+  const activeCustomerProcesses = useMemo(() => {
+    if (!form.customerId) return []
+    return (processes || [])
+      .filter(
+        (p) =>
+          String(p.customerId) === String(form.customerId) &&
+          p.status !== 'selesai' &&
+          p.status !== 'batal'
+      )
+      .map((p) => {
+        const count = (appointments || []).filter((a) => String(a.processId) === String(p.id)).length
+        return { ...p, meetingCount: count }
+      })
+  }, [processes, appointments, form.customerId])
+
   const update = (e) => {
     const { name, value } = e.target
-    setForm((current) => ({ ...current, [name]: value }))
+    setForm((current) => ({
+      ...current,
+      [name]: value,
+      ...(name === 'customerId' ? { processId: '', appointmentId: null } : {}),
+    }))
   }
 
   const handleSubmit = async (e) => {
@@ -59,9 +82,12 @@ function FollowUpFormModal({
 
     setIsSubmitting(true)
     try {
+      const selectedProc = activeCustomerProcesses.find((p) => String(p.id) === String(form.processId))
       await onSubmit({
         ...(followUp || {}),
         ...form,
+        processId: form.processId || null,
+        processTitle: selectedProc?.title || form.processTitle.trim() || form.type,
         notes: form.notes.trim(),
         resultNotes: form.resultNotes.trim(),
         completedAt: form.status === 'Selesai' ? (followUp?.completedAt || new Date().toISOString()) : null,
@@ -127,6 +153,48 @@ function FollowUpFormModal({
               ))}
             </select>
           </label>
+        )}
+
+        {/* Process Binding for New Follow-Up (Never Create Orphan Agenda) */}
+        {!isEditing && !appointment && form.customerId && (
+          <div className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-3.5 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#00529b]">
+              <Layers size={14} />
+              <span>Keterkaitan Rangkaian Proses &amp; Jadwal Pertemuan</span>
+            </div>
+            <label className="form-label">
+              Hubungkan ke Rangkaian Proses
+              <select
+                name="processId"
+                value={form.processId}
+                onChange={update}
+                className="form-control mt-1 text-xs bg-white"
+              >
+                <option value="">+ Buat Rangkaian Proses Baru (Pertemuan #1)</option>
+                {activeCustomerProcesses.map((proc) => (
+                  <option key={proc.id} value={proc.id}>
+                    Lanjutkan: {proc.title} ({proc.status} · {proc.meetingCount} pertemuan)
+                  </option>
+                ))}
+              </select>
+            </label>
+            {!form.processId && (
+              <label className="form-label">
+                Judul Rangkaian / Tujuan Kunjungan
+                <input
+                  type="text"
+                  name="processTitle"
+                  value={form.processTitle}
+                  onChange={update}
+                  placeholder="Contoh: Penawaran KUR Mikro / Kelengkapan Berkas Kredit"
+                  className="form-control mt-1 text-xs bg-white"
+                />
+              </label>
+            )}
+            <p className="text-[10.5px] text-slate-600">
+              Agenda Follow Up akan otomatis dihubungkan ke rangkaian proses dan jadwal pertemuan pada kalender agar seluruh riwayat tetap terpantau.
+            </p>
+          </div>
         )}
 
         {/* Date & Time */}

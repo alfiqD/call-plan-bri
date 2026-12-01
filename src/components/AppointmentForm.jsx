@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Modal from './Modal'
+import { runWithSavingGuard } from './appointmentSaveGuard'
 
 const initialValue = {
   customerId: '',
@@ -12,27 +13,36 @@ const initialValue = {
 function AppointmentForm({ customers, appointment, date, onClose, onSubmit }) {
   const [form, setForm] = useState(appointment || { ...initialValue, date: date || initialValue.date })
   const [error, setError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+  const savingRef = useRef(false)
+  const requestIdRef = useRef(null)
 
-  const update = (event) => setForm((current) => ({ ...current, [event.target.name]: event.target.value }))
+  const update = (event) => {
+    requestIdRef.current = null
+    setForm((current) => ({ ...current, [event.target.name]: event.target.value }))
+  }
 
   const submit = async (event) => {
     event.preventDefault()
+    if (savingRef.current) return
     setError('')
     if (!customers.length) {
       setError('Tambahkan data nasabah terlebih dahulu sebelum membuat jadwal.')
       return
     }
+
     try {
-      await onSubmit({
-        ...form,
-        id: appointment?.id,
-        status: appointment?.status || 'Terjadwal',
-        notes: appointment?.notes || '',
-        checkInAt: appointment?.checkInAt || null,
-        checkInLatitude: appointment?.checkInLatitude || null,
-        checkInLongitude: appointment?.checkInLongitude || null,
-        checkInAccuracy: appointment?.checkInAccuracy || null,
-        checkInDistanceMeters: appointment?.checkInDistanceMeters || null,
+      await runWithSavingGuard(savingRef, setIsSaving, async () => {
+        const requestId = appointment
+          ? null
+          : (requestIdRef.current ||= `sched-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)
+        await onSubmit({
+          ...form,
+          id: appointment?.id,
+          ...(requestId ? { requestId } : {}),
+          status: appointment?.status || 'Terjadwal',
+          notes: appointment?.notes || '',
+        })
       })
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Jadwal gagal disimpan.')
@@ -90,7 +100,9 @@ function AppointmentForm({ customers, appointment, date, onClose, onSubmit }) {
         </div>
         <div className="flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-4 sm:flex-row">
           <button type="button" onClick={onClose} className="button-secondary !min-h-[44px] w-full sm:w-auto">Batal</button>
-          <button type="submit" className="button-orange !min-h-[44px] w-full sm:w-auto">{appointment ? 'Simpan Perubahan' : 'Simpan Jadwal'}</button>
+          <button type="submit" disabled={isSaving} className="button-orange !min-h-[44px] w-full sm:w-auto">
+            {isSaving ? 'Menyimpan...' : appointment ? 'Simpan Perubahan' : 'Simpan Jadwal'}
+          </button>
         </div>
       </form>
     </Modal>

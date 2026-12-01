@@ -14,7 +14,8 @@ const PERMISSIONS = {
   // Schedule management
   VIEW_SCHEDULE: ['rm', 'admin'],
   CREATE_SCHEDULE: ['rm', 'admin'],
-  CHECK_IN_GPS: ['rm', 'admin'],
+  UPDATE_VISIT_RESULT: ['rm', 'admin'],
+  COMPLETE_VISIT: ['rm', 'admin'],
 
   // Cross-user visibility & Audit
   VIEW_TEAM_SCHEDULES: ['admin'],
@@ -36,18 +37,23 @@ function canPerformAction(role, status, permission) {
 describe('Role & Approval Access Control Matrix (2 Roles: Admin & RM)', () => {
   it('menolak akses operasional untuk akun berstatus pending meskipun rolenya RM', () => {
     assert.equal(canPerformAction('rm', 'pending', 'VIEW_NASABAH'), false)
-    assert.equal(canPerformAction('rm', 'pending', 'CHECK_IN_GPS'), false)
+    assert.equal(canPerformAction('rm', 'pending', 'COMPLETE_VISIT'), false)
+    assert.equal(canPerformAction('rm', 'pending', 'UPDATE_VISIT_RESULT'), false)
     assert.equal(canPerformAction('rm', 'pending', 'CREATE_SCHEDULE'), false)
   })
 
   it('menolak akses operasional untuk akun berstatus rejected', () => {
     assert.equal(canPerformAction('rm', 'rejected', 'VIEW_NASABAH'), false)
+    assert.equal(canPerformAction('rm', 'rejected', 'UPDATE_VISIT_RESULT'), false)
+    assert.equal(canPerformAction('rm', 'rejected', 'COMPLETE_VISIT'), false)
     assert.equal(canPerformAction('admin', 'rejected', 'MANAGE_USER_APPROVALS'), false)
   })
 
-  it('mengizinkan RM yang sudah approved untuk melihat nasabah dan check-in GPS', () => {
+  it('mengizinkan RM yang sudah approved untuk melihat nasabah, memperbarui hasil, dan menetapkan status Selesai', () => {
     assert.equal(canPerformAction('rm', 'approved', 'VIEW_NASABAH'), true)
-    assert.equal(canPerformAction('rm', 'approved', 'CHECK_IN_GPS'), true)
+    assert.equal(canPerformAction('rm', 'approved', 'UPDATE_VISIT_RESULT'), true)
+    assert.equal(canPerformAction('rm', 'approved', 'COMPLETE_VISIT'), true)
+    assert.equal(canPerformAction('admin', 'approved', 'COMPLETE_VISIT'), true)
   })
 
   it('melarang RM biasa menghapus data nasabah (hanya Admin yang berwenang)', () => {

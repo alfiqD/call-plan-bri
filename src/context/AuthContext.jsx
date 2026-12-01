@@ -10,6 +10,7 @@ export function AuthProvider({ children }) {
   const [isLoading, setIsLoading] = useState(true)
   const [authError, setAuthError] = useState('')
   const activeProfileFetches = useRef(new Map())
+  const activeUserIdRef = useRef(null)
 
   const fetchProfile = useCallback(async (userId, userEmail) => {
     if (!supabase || !userId) return null
@@ -83,6 +84,7 @@ export function AuthProvider({ children }) {
       if (initSession?.user) {
         const userProfile = await fetchProfile(initSession.user.id, initSession.user.email)
         if (isMounted) {
+          activeUserIdRef.current = initSession.user.id
           setSession(initSession)
           setUser(initSession.user)
           setProfile(userProfile)
@@ -90,6 +92,7 @@ export function AuthProvider({ children }) {
         }
       } else {
         if (isMounted) {
+          activeUserIdRef.current = null
           setSession(null)
           setUser(null)
           setProfile(null)
@@ -102,6 +105,11 @@ export function AuthProvider({ children }) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, newSession) => {
       if (!isMounted) return
       if (newSession?.user) {
+        if (event === 'TOKEN_REFRESHED' && activeUserIdRef.current === newSession.user.id) {
+          setSession(newSession)
+          return
+        }
+        activeUserIdRef.current = newSession.user.id
         setIsLoading(true)
         const userProfile = await fetchProfile(newSession.user.id, newSession.user.email)
         if (isMounted) {
@@ -112,6 +120,7 @@ export function AuthProvider({ children }) {
         }
       } else {
         if (isMounted) {
+          activeUserIdRef.current = null
           setSession(null)
           setUser(null)
           setProfile(null)
@@ -205,6 +214,7 @@ export function AuthProvider({ children }) {
     }
 
     setSession(data.session)
+    activeUserIdRef.current = data.user?.id || null
     setUser(data.user)
     setProfile(loadedProfile)
     setIsLoading(false)
@@ -298,6 +308,7 @@ export function AuthProvider({ children }) {
       }
 
       setSession(null)
+      activeUserIdRef.current = null
       setUser(null)
       setProfile(null)
       setAuthError('')

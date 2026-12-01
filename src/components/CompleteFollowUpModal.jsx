@@ -2,17 +2,21 @@ import { useState } from 'react'
 import { CheckCircle2, LoaderCircle } from 'lucide-react'
 import Modal from './Modal'
 
-function CompleteFollowUpModal({ followUp, customer, onClose, onSubmit }) {
+function CompleteFollowUpModal({ followUp, customer, linkedAppointment = null, onClose, onSubmit }) {
   const [resultNotes, setResultNotes] = useState('')
+  const [finishCustomerProcess, setFinishCustomerProcess] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const canCompleteLinkedVisit = Boolean(
+    followUp?.appointmentId && (!linkedAppointment || linkedAppointment.status !== 'Selesai')
+  )
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
     setIsSubmitting(true)
     try {
-      await onSubmit(followUp.id, resultNotes.trim())
+      await onSubmit(followUp.id, resultNotes.trim(), finishCustomerProcess)
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyelesaikan follow-up.')
@@ -56,6 +60,23 @@ function CompleteFollowUpModal({ followUp, customer, onClose, onSubmit }) {
             className="form-control resize-y"
           />
         </label>
+
+        {canCompleteLinkedVisit && (
+          <label className="flex items-start gap-2.5 rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-2.5 text-xs text-slate-700 cursor-pointer hover:bg-emerald-50/70">
+            <input
+              type="checkbox"
+              checked={finishCustomerProcess}
+              onChange={(e) => setFinishCustomerProcess(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+            />
+            <div>
+              <span className="font-semibold text-slate-900 block">Seluruh proses nasabah telah selesai</span>
+              <span className="text-slate-600 text-[11px] block">
+                Tandai jadwal kunjungan terkait sebagai Selesai, tutup agenda follow-up terkait tanpa menghapus riwayat, dan masukkan ke Rekapitulasi Kunjungan.
+              </span>
+            </div>
+          </label>
+        )}
 
         <div className="sticky bottom-0 -mx-3.5 -mb-3.5 flex flex-col-reverse justify-end gap-2 border-t border-slate-100 bg-white px-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:mx-0 sm:mb-0 sm:flex-row sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4">
           <button

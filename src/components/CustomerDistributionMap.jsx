@@ -154,6 +154,11 @@ function CustomerDistributionMap({
           visitStatus = normalizeVisitStatus(apt.status)
         }
 
+        // Pembedaan Follow Up vs Reschedule
+        if (visitStatus === 'Reschedule' && (apt?.isFollowUp || apt?.notes?.startsWith('[Follow Up]'))) {
+          visitStatus = 'Follow Up'
+        }
+
         const rmId = c.latestVisitRmId || c.latest_visit_rm_id || apt?.rmId || c.createdByRmId || null
         const lastVisitDate = c.latestVisitDate || c.latest_visit_date || apt?.date || null
         const rmName = apt?.rmName || (rmId ? `RM #${String(rmId).slice(0, 6)}` : 'Admin / Belum Ditugaskan')
@@ -242,7 +247,10 @@ function CustomerDistributionMap({
       return { fillColor: '#10b981', color: '#ffffff', label: 'Sudah Dikunjungi' }
     }
     if (s === 'execute') {
-      return { fillColor: '#00529b', color: '#ffffff', label: 'Tahap Administrasi' }
+      return { fillColor: '#00529b', color: '#ffffff', label: 'Execute (Dalam Proses)' }
+    }
+    if (s === 'follow up' || s === 'follow_up') {
+      return { fillColor: '#0284c7', color: '#ffffff', label: 'Follow Up' }
     }
     if (s === 'reschedule') {
       return { fillColor: '#f59e0b', color: '#ffffff', label: 'Reschedule' }
@@ -268,7 +276,7 @@ function CustomerDistributionMap({
                   Peta Sebaran Lokasi Nasabah
                 </h3>
                 <span className="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#00529b] border border-blue-200">
-                  {filteredMarkers.length} dari {allValidMarkers.length} Titik GPS
+                  {filteredMarkers.length} dari {allValidMarkers.length} Titik Lokasi
                 </span>
               </div>
               <p className="text-xs text-slate-500">
@@ -362,9 +370,10 @@ function CustomerDistributionMap({
               className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-white py-1.5 px-2.5 text-xs text-slate-700 focus:border-[#00529b] focus:outline-none"
             >
               <option value="Semua">Semua Status Kunjungan</option>
-              <option value="Execute">Execute (Tahap Administrasi)</option>
+              <option value="Execute">Execute (Dalam Proses)</option>
               <option value="Selesai">Selesai (Sudah Dikunjungi)</option>
               <option value="Terjadwal">Terjadwal (Menunggu)</option>
+              <option value="Follow Up">Follow Up (Pertemuan Lanjutan)</option>
               <option value="Reschedule">Reschedule</option>
               <option value="Tidak ditemui">Tidak Ditemui</option>
               <option value="Belum Ada Jadwal">Belum Ada Jadwal</option>
@@ -560,7 +569,11 @@ function CustomerDistributionMap({
             </div>
             <div className="flex items-center gap-1.5">
               <span className="size-2.5 rounded-full bg-[#00529b] ring-1 ring-white" />
-              <span>Execute (Administrasi)</span>
+              <span>Execute (Dalam Proses)</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full bg-[#0284c7] ring-1 ring-white" />
+              <span>Follow Up</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="size-2.5 rounded-full bg-[#f59e0b] ring-1 ring-white" />

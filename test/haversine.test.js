@@ -22,7 +22,7 @@ function haversineDistanceMeters(lat1, lon1, lat2, lon2) {
   return earthRadius * c
 }
 
-describe('Haversine GPS Distance & Check-In Validation', () => {
+describe('Legacy Haversine Utility (not used by active visit check-in flow)', () => {
   const NASABAH_LAT = -6.9174640
   const NASABAH_LNG = 107.6191230
 
@@ -31,7 +31,7 @@ describe('Haversine GPS Distance & Check-In Validation', () => {
     assert.equal(Math.round(dist), 0)
   })
 
-  it('mengizinkan check-in jika RM berada di dalam radius 100 meter (misal ~35 meter)', () => {
+  it('menghitung jarak secara presisi untuk koordinat berjarak dekat (~35 meter)', () => {
     // Sedikit bergeser ~0.0003 derajat (~33 meter)
     const rmLat = -6.9177640
     const rmLng = 107.6191230
@@ -41,7 +41,7 @@ describe('Haversine GPS Distance & Check-In Validation', () => {
     assert.ok(dist >= 30 && dist <= 40)
   })
 
-  it('menolak check-in jika RM berada di luar radius 100 meter (misal ~550 meter)', () => {
+  it('menghitung jarak secara presisi untuk koordinat berjarak menengah (~550 meter)', () => {
     const rmLat = -6.9124640
     const rmLng = 107.6191230
     const dist = haversineDistanceMeters(NASABAH_LAT, NASABAH_LNG, rmLat, rmLng)

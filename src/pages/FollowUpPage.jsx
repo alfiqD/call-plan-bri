@@ -4,20 +4,24 @@ import {
   BellRing,
   CalendarClock,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
+  Eye,
   FileCheck2,
+  Layers,
   MessageSquare,
   Pencil,
   Phone,
   PhoneCall,
   Plus,
   Search,
-  Trash2,
   Users,
   XCircle,
 } from 'lucide-react'
 import FollowUpFormModal from '../components/FollowUpFormModal'
 import CompleteFollowUpModal from '../components/CompleteFollowUpModal'
+import VisitUpdateModal from '../components/VisitUpdateModal'
+import CustomerActivityTimelineModal from '../components/CustomerActivityTimelineModal'
 import { formatDate, localDateKey } from '../data/workspace'
 import {
   calculateFollowUpMetrics,
@@ -76,26 +80,70 @@ function MetricCard({ label, value, helper, icon: Icon, tone = 'blue', active, o
 
 function FollowUpPage({
   customers = [],
+  appointments = [],
+  processes = [],
   followUps = [],
   onSaveFollowUp,
+  onSaveVisit,
   onCompleteFollowUp,
   onCancelFollowUp,
-  onDeleteFollowUp,
   onNotify,
   isAdmin = false,
 }) {
   const today = localDateKey()
-  const [activeFilter, setActiveFilter] = useState('Semua')
+  const [activeFilter, setActiveFilter] = useState('Semua Aktif')
   const [searchQuery, setSearchQuery] = useState('')
   const [activeModal, setActiveModal] = useState(null)
 
+  const appointmentMap = useMemo(() => {
+    const map = new Map()
+    for (const apt of appointments) {
+      map.set(String(apt.id), apt)
+    }
+    return map
+  }, [appointments])
+
+  const processMap = useMemo(() => {
+    const map = new Map()
+    for (const proc of processes) {
+      map.set(String(proc.id), proc)
+    }
+    return map
+  }, [processes])
+
+  // Follow Up hanya menampilkan daftar pekerjaan pertemuan lanjutan yang masih aktif berjalan.
+  // Riwayat Selesai/Dibatalkan tetap tersimpan permanen di database dan dapat dilihat pada Timeline Nasabah & Status Kunjungan.
+  const activeOnlyFollowUps = useMemo(() => {
+    return followUps
+      .map((item) => {
+        const linkedApt = item.appointmentId ? appointmentMap.get(String(item.appointmentId)) : null
+        const procId = item.processId || linkedApt?.processId || null
+        const linkedProc = procId ? processMap.get(String(procId)) : null
+        return {
+          ...item,
+          linkedAppointment: linkedApt || null,
+          linkedProcess: linkedProc || null,
+        }
+      })
+      .filter((item) => {
+        if (item.status !== 'Belum Dilakukan') return false
+        if (item.linkedProcess && (item.linkedProcess.status === 'selesai' || item.linkedProcess.status === 'batal')) {
+          return false
+        }
+        return true
+      })
+  }, [followUps, appointmentMap, processMap])
+
   const metrics = useMemo(
-    () => calculateFollowUpMetrics(followUps, today),
-    [followUps, today]
+    () => calculateFollowUpMetrics(activeOnlyFollowUps, today),
+    [activeOnlyFollowUps, today]
   )
 
   const filteredList = useMemo(() => {
-    const list = filterFollowUps(followUps, activeFilter, today)
+    const list = activeFilter === 'Semua Aktif'
+      ? activeOnlyFollowUps
+      : filterFollowUps(activeOnlyFollowUps, activeFilter, today)
+
     if (!searchQuery.trim()) return list
 
     const q = searchQuery.toLowerCase()
@@ -105,35 +153,39 @@ function FollowUpPage({
       const custPhone = customer?.phone || item.customerPhone || ''
       const rmName = item.rmName || ''
       const notes = item.notes || ''
+      const procTitle = item.linkedProcess?.title || item.linkedAppointment?.purpose || ''
       return (
         custName.toLowerCase().includes(q) ||
         custPhone.toLowerCase().includes(q) ||
         rmName.toLowerCase().includes(q) ||
         notes.toLowerCase().includes(q) ||
+        procTitle.toLowerCase().includes(q) ||
         item.type.toLowerCase().includes(q)
       )
     })
-  }, [followUps, activeFilter, today, searchQuery, customers])
+  }, [activeOnlyFollowUps, activeFilter, today, searchQuery, customers])
 
   const handleCancelClick = async (item) => {
-    if (window.confirm(`Batalkan agenda tindak lanjut untuk ${item.customerName || 'nasabah ini'}?`)) {
+    if (window.confirm(`Batalkan agenda tindak lanjut untuk ${item.customerName || 'nasabah ini'}? Riwayat tetap disimpan dengan status Dibatalkan.`)) {
       try {
         await onCancelFollowUp(item.id)
-        onNotify?.('Follow-up berhasil dibatalkan.')
+        onNotify?.('Agenda Follow-up dibatalkan (riwayat tetap tersimpan).')
       } catch (err) {
         alert(err instanceof Error ? err.message : 'Gagal membatalkan follow-up.')
       }
     }
   }
 
-  const handleDeleteClick = async (item) => {
-    if (window.confirm('Hapus permanen tindak lanjut ini?')) {
-      try {
-        await onDeleteFollowUp(item.id)
-        onNotify?.('Follow-up berhasil dihapus.')
-      } catch (err) {
-        alert(err instanceof Error ? err.message : 'Gagal menghapus follow-up.')
-      }
+  const handleOpenOutcomeUpdate = (item) => {
+    if (item.linkedAppointment) {
+      setActiveModal({
+        type: 'visit-outcome',
+        appointment: item.linkedAppointment,
+        process: item.linkedProcess,
+        customer: customers.find((c) => String(c.id) === String(item.customerId)),
+      })
+    } else {
+      setActiveModal({ type: 'complete', data: item })
     }
   }
 
@@ -147,7 +199,7 @@ function FollowUpPage({
           </p>
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-[22px]">
-              Follow-up
+              Follow-up &amp; Pertemuan Lanjutan
             </h2>
             {metrics.urgentCount > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
@@ -156,7 +208,7 @@ function FollowUpPage({
             )}
           </div>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            Pengingat dan riwayat tindak lanjut nasabah pasca kunjungan
+            Daftar pekerjaan pertemuan lanjutan yang masih berjalan. Riwayat pertemuan dan tindak lanjut yang selesai tetap tersimpan di Status Kunjungan &amp; Timeline Nasabah.
           </p>
         </div>
 
@@ -199,13 +251,13 @@ function FollowUpPage({
           onClick={() => setActiveFilter('Mendatang')}
         />
         <MetricCard
-          label="Selesai"
-          value={metrics.completedCount}
-          helper="Tuntas"
-          icon={CheckCircle2}
+          label="Total Aktif"
+          value={activeOnlyFollowUps.length}
+          helper="Agenda berjalan"
+          icon={Layers}
           tone="emerald"
-          active={activeFilter === 'Selesai'}
-          onClick={() => setActiveFilter('Selesai')}
+          active={activeFilter === 'Semua Aktif'}
+          onClick={() => setActiveFilter('Semua Aktif')}
         />
       </div>
 
@@ -217,13 +269,13 @@ function FollowUpPage({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama nasabah, telepon, atau catatan..."
+            placeholder="Cari nama nasabah, rangkaian proses, atau catatan..."
             className="form-control pl-9 text-xs"
           />
         </div>
 
         <div className="no-scrollbar flex w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200/80 bg-slate-50 p-1 sm:w-auto">
-          {['Semua', 'Hari Ini', 'Mendatang', 'Terlambat', 'Selesai'].map((tab) => (
+          {['Semua Aktif', 'Hari Ini', 'Terlambat', 'Mendatang'].map((tab) => (
             <button
               key={tab}
               type="button"
@@ -245,9 +297,9 @@ function FollowUpPage({
           <table className="w-full text-left">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/60 text-[10px] font-bold uppercase tracking-[0.06em] text-slate-500">
-                <th className="px-5 py-2.5">Nasabah</th>
+                <th className="px-5 py-2.5">Nasabah &amp; Rangkaian</th>
                 <th className="px-4 py-2.5">Jadwal</th>
-                <th className="px-4 py-2.5">Jenis & Prioritas</th>
+                <th className="px-4 py-2.5">Jenis &amp; Prioritas</th>
                 <th className="px-4 py-2.5">Catatan / Hasil</th>
                 <th className="px-4 py-2.5">Status</th>
                 {isAdmin && <th className="px-4 py-2.5">RM</th>}
@@ -260,6 +312,7 @@ function FollowUpPage({
                   const customer = customers.find((c) => String(c.id) === String(item.customerId))
                   const { isOverdue, isDueToday, isCompleted, isCanceled } = getFollowUpStatusInfo(item, today)
                   const IconComponent = typeIcons[item.type] || CalendarClock
+                  const hasLinkedVisit = Boolean(item.linkedAppointment)
 
                   return (
                     <tr
@@ -280,6 +333,14 @@ function FollowUpPage({
                             <p className="font-semibold text-slate-900">
                               {customer?.name || item.customerName || `Nasabah #${item.customerId}`}
                             </p>
+                            {item.linkedAppointment && (
+                              <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10.5px] text-[#00529b] font-medium">
+                                <Layers size={10} />
+                                <span>
+                                  Pertemuan #{item.linkedAppointment.meetingSequence || 1} · {item.linkedProcess?.title || item.linkedAppointment.purpose}
+                                </span>
+                              </p>
+                            )}
                             <p className="text-[11px] text-slate-500">
                               <a
                                 href={`tel:${(customer?.phone || item.customerPhone || '').replace(/[^\d+]/g, '')}`}
@@ -363,39 +424,43 @@ function FollowUpPage({
                           {!isCompleted && !isCanceled && (
                             <button
                               type="button"
-                              onClick={() => setActiveModal({ type: 'complete', data: item })}
-                              title="Tandai Selesai"
-                              className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:bg-emerald-100"
+                              onClick={() => handleOpenOutcomeUpdate(item)}
+                              title={hasLinkedVisit ? 'Perbarui hasil pertemuan & tentukan langkah berikutnya' : 'Selesaikan tindak lanjut'}
+                              className="inline-flex items-center gap-1 rounded-md bg-[#00529b] px-2.5 py-1 text-[11px] font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06)] transition hover:bg-[#00447f]"
                             >
-                              <CheckCircle2 size={11} /> Selesai
+                              <ClipboardCheck size={12} /> {hasLinkedVisit ? 'Update Hasil' : 'Selesai'}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setActiveModal({ type: 'edit', data: item })}
-                            title="Ubah"
-                            className="rounded-md p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                          >
-                            <Pencil size={13} />
-                          </button>
-                          {!isCompleted && !isCanceled && (
+                          {customer && (
                             <button
                               type="button"
-                              onClick={() => handleCancelClick(item)}
-                              title="Batalkan"
-                              className="rounded-md p-1.5 text-slate-400 transition hover:bg-amber-50 hover:text-amber-600"
+                              onClick={() => setActiveModal({ type: 'timeline', customer })}
+                              title="Lihat Rangkaian Proses & Riwayat Nasabah"
+                              className="rounded-md p-1.5 text-slate-400 transition hover:bg-blue-50 hover:text-[#00529b]"
                             >
-                              <XCircle size={13} />
+                              <Eye size={13} />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteClick(item)}
-                            title="Hapus"
-                            className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          {!isCompleted && !isCanceled && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setActiveModal({ type: 'edit', data: item })}
+                                title="Ubah Catatan/Pengingat"
+                                className="rounded-md p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCancelClick(item)}
+                                title="Batalkan Agenda (Pertahankan Riwayat)"
+                                className="rounded-md p-1.5 text-slate-400 transition hover:bg-amber-50 hover:text-amber-600"
+                              >
+                                <XCircle size={13} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -421,6 +486,7 @@ function FollowUpPage({
             const customer = customers.find((c) => String(c.id) === String(item.customerId))
             const { isOverdue, isDueToday, isCompleted, isCanceled } = getFollowUpStatusInfo(item, today)
             const IconComponent = typeIcons[item.type] || CalendarClock
+            const hasLinkedVisit = Boolean(item.linkedAppointment)
 
             return (
               <div
@@ -440,6 +506,11 @@ function FollowUpPage({
                         <p className="truncate text-[13px] font-semibold text-slate-900">
                           {customer?.name || item.customerName || `Nasabah #${item.customerId}`}
                         </p>
+                        {item.linkedAppointment && (
+                          <p className="truncate text-[10.5px] font-medium text-[#00529b]">
+                            Pertemuan #{item.linkedAppointment.meetingSequence || 1} · {item.linkedProcess?.title || item.linkedAppointment.purpose}
+                          </p>
+                        )}
                         <p className="truncate font-mono text-[10.5px] tabular-nums text-slate-400">
                           {formatDate(item.date)} · {item.time}
                         </p>
@@ -488,28 +559,32 @@ function FollowUpPage({
                   {!isCompleted && !isCanceled && (
                     <button
                       type="button"
-                      onClick={() => setActiveModal({ type: 'complete', data: item })}
-                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-emerald-700 active:translate-y-px"
+                      onClick={() => handleOpenOutcomeUpdate(item)}
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#00529b] px-3 py-1.5 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06)] transition hover:bg-[#00447f] active:translate-y-px"
                     >
-                      <CheckCircle2 size={13} /> Selesai
+                      <ClipboardCheck size={13} /> {hasLinkedVisit ? 'Update Hasil' : 'Selesai'}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setActiveModal({ type: 'edit', data: item })}
-                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b]"
-                  >
-                    <Pencil size={13} /> Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteClick(item)}
-                    title="Hapus"
-                    className="flex size-9.5 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                    aria-label="Hapus follow-up"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  {customer && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal({ type: 'timeline', customer })}
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b]"
+                    >
+                      <Eye size={13} /> Rangkaian
+                    </button>
+                  )}
+                  {!isCompleted && !isCanceled && (
+                    <button
+                      type="button"
+                      onClick={() => handleCancelClick(item)}
+                      title="Batalkan Agenda"
+                      className="flex size-9.5 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 transition hover:bg-amber-50 hover:text-amber-600"
+                      aria-label="Batalkan follow-up"
+                    >
+                      <XCircle size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
             )
@@ -522,14 +597,16 @@ function FollowUpPage({
         )}
       </div>
 
-      {/* ── Modals (tidak diubah) ──────────────────────────────────── */}
+      {/* ── Modals ──────────────────────────────────────────────────── */}
       {activeModal?.type === 'create' && (
         <FollowUpFormModal
           customers={customers}
+          processes={processes}
+          appointments={appointments}
           onClose={() => setActiveModal(null)}
           onSubmit={async (data) => {
             await onSaveFollowUp(data)
-            onNotify?.('Agenda follow-up berhasil dijadwalkan.')
+            onNotify?.('Agenda follow-up dan jadwal pertemuan berhasil disimpan.')
           }}
         />
       )}
@@ -537,6 +614,8 @@ function FollowUpPage({
       {activeModal?.type === 'edit' && (
         <FollowUpFormModal
           customers={customers}
+          processes={processes}
+          appointments={appointments}
           followUp={activeModal.data}
           onClose={() => setActiveModal(null)}
           onSubmit={async (data) => {
@@ -546,14 +625,55 @@ function FollowUpPage({
         />
       )}
 
+      {activeModal?.type === 'visit-outcome' && (
+        <VisitUpdateModal
+          appointment={activeModal.appointment}
+          customer={activeModal.customer}
+          process={activeModal.process}
+          appointments={appointments}
+          onClose={() => setActiveModal(null)}
+          onSubmit={async (result) => {
+            await onSaveVisit(result)
+            setActiveModal(null)
+            onNotify?.(
+              result.nextAppointment
+                ? `Hasil pertemuan disimpan & Pertemuan #${result.nextAppointment.meetingSequence || ''} dijadwalkan untuk ${result.nextAppointment.date}.`
+                : result.status === 'Selesai'
+                  ? 'Rangkaian proses kunjungan berhasil ditandai Selesai.'
+                  : 'Hasil pertemuan berhasil diperbarui.'
+            )
+          }}
+        />
+      )}
+
       {activeModal?.type === 'complete' && (
         <CompleteFollowUpModal
           followUp={activeModal.data}
           customer={customers.find((c) => String(c.id) === String(activeModal.data?.customerId))}
+          linkedAppointment={appointments.find((a) => String(a.id) === String(activeModal.data?.appointmentId))}
           onClose={() => setActiveModal(null)}
-          onSubmit={async (id, notes) => {
-            await onCompleteFollowUp(id, notes)
-            onNotify?.('Tindak lanjut berhasil ditandai selesai.')
+          onSubmit={async (id, notes, finishProcess) => {
+            await onCompleteFollowUp(id, notes, finishProcess, activeModal.data)
+            onNotify?.(finishProcess ? 'Tindak lanjut dan proses kunjungan berhasil ditandai selesai.' : 'Tindak lanjut berhasil ditandai selesai.')
+          }}
+        />
+      )}
+
+      {activeModal?.type === 'timeline' && (
+        <CustomerActivityTimelineModal
+          customer={activeModal.customer}
+          appointments={appointments}
+          followUps={followUps}
+          processes={processes}
+          onClose={() => setActiveModal(null)}
+          onOpenMeeting={(meeting) => {
+            const proc = meeting.processId ? processMap.get(String(meeting.processId)) : null
+            setActiveModal({
+              type: 'visit-outcome',
+              appointment: meeting,
+              process: proc,
+              customer: activeModal.customer,
+            })
           }}
         />
       )}

@@ -9,25 +9,29 @@ import RegisterPage from './pages/auth/RegisterPage'
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage'
 import PendingApprovalPage from './pages/auth/PendingApprovalPage'
 import {
+  createLinkedFollowUpWithSchedule,
   deleteAppointment as deleteAppointmentRequest,
   deleteCustomer as deleteCustomerRequest,
   fetchAppointments,
   fetchCustomers,
+  fetchVisitProcesses,
   mapAppointmentFromDb,
   mapCustomerFromDb,
+  mapProcessFromDb,
+  recordVisitMeetingOutcome,
   saveAppointment as saveAppointmentRequest,
   saveCustomer as saveCustomerRequest,
 } from './services/jadwalKunjungan'
 import {
   cancelFollowUp as cancelFollowUpRequest,
   completeFollowUp as completeFollowUpRequest,
-  deleteFollowUp as deleteFollowUpRequest,
   fetchFollowUps,
   saveFollowUp as saveFollowUpRequest,
   calculateFollowUpMetrics,
 } from './services/followUp'
 import { useNotifications } from './hooks/useNotifications'
 import { notifyScheduleChange } from './services/notificationService'
+import { persistWorkspacePage, restoreWorkspacePage } from './services/workspaceViewState'
 
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
 const CustomersPage = lazy(() => import('./pages/CustomersPage'))
@@ -51,7 +55,19 @@ const adminOnlyPages = ['admin-users', 'audit-log']
 function MainWorkspace() {
   const { user, profile, isApproved, isAdmin, isRM, role } = useAuth()
   const [workspace, setWorkspace] = useState(null)
-  const [activePage, setActivePage] = useState('dashboard')
+  const [activePage, setActivePage] = useState(() => {
+    let storage = null
+    try {
+      storage = typeof window !== 'undefined' ? window.sessionStorage : null
+    } catch (error) {
+      console.warn('Session storage tidak tersedia untuk pemulihan halaman:', error)
+    }
+    return restoreWorkspacePage(storage, {
+      isAdmin,
+      validPages: Object.keys(pages),
+      adminOnlyPages,
+    })
+  })
   const [toast, setToast] = useState('')
   const [backendError, setBackendError] = useState('')
   const [isLoading, setIsLoading] = useState(true)
@@ -69,6 +85,16 @@ function MainWorkspace() {
   const effectivePage = (adminOnlyPages.includes(activePage) && !isAdmin) ? 'dashboard' : activePage
   const Page = pages[effectivePage] || DashboardPage
 
+  useEffect(() => {
+    let storage = null
+    try {
+      storage = typeof window !== 'undefined' ? window.sessionStorage : null
+    } catch (error) {
+      console.warn('Session storage tidak tersedia untuk menyimpan halaman:', error)
+    }
+    persistWorkspacePage(storage, effectivePage, Object.keys(pages))
+  }, [effectivePage])
+
   const isFetchingRef = useRef(false)
   const debounceTimerRef = useRef(null)
   const lastFocusFetchRef = useRef(0)
@@ -78,12 +104,13 @@ function MainWorkspace() {
     isFetchingRef.current = true
     try {
       const filterUser = isAdmin ? null : { id: user?.id, role: profile?.role || 'rm' }
-      const [customers, appointments, followUps] = await Promise.all([
+      const [customers, appointments, followUps, processes] = await Promise.all([
         fetchCustomers(),
         fetchAppointments(filterUser),
         fetchFollowUps(filterUser),
+        fetchVisitProcesses(filterUser),
       ])
-      setWorkspace({ customers, appointments, followUps: followUps || [] })
+      setWorkspace({ customers, appointments, followUps: followUps || [], processes: processes || [] })
     } catch (err) {
       console.warn('Gagal memuat ulang data di latar belakang:', err)
     } finally {
@@ -116,12 +143,15 @@ function MainWorkspace() {
       try {
         // Nasabah are shared by approved RMs within this branch app; RLS enforces the same scope in Supabase.
         const filterUser = isAdmin ? null : { id: user?.id, role: profile?.role || 'rm' }
-        const [customers, appointments, followUps] = await Promise.all([
+        const [customers, appointments, followUps, processes] = await Promise.all([
           fetchCustomers(),
           fetchAppointments(filterUser),
           fetchFollowUps(filterUser),
+          fetchVisitProcesses(filterUser),
         ])
-        if (isActive) setWorkspace({ customers, appointments, followUps: followUps || [] })
+        if (isActive) {
+          setWorkspace({ customers, appointments, followUps: followUps || [], processes: processes || [] })
+        }
       } catch (error) {
         console.error('Gagal memuat data Call Plan.', error)
         if (isActive) {
@@ -249,6 +279,35 @@ function MainWorkspace() {
           scheduleDebouncedReload()
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'visit_processes',
+        },
+        (payload) => {
+          if (!isSubscribed) return
+          if ((payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') && payload.new) {
+            const mapped = mapProcessFromDb(payload.new)
+            setWorkspace((current) => {
+              if (!current) return current
+              const list = current.processes || []
+              const exists = list.some((p) => String(p.id) === String(mapped.id))
+              if (isAdmin || mapped.rmId === user.id || !mapped.rmId) {
+                return {
+                  ...current,
+                  processes: exists
+                    ? list.map((p) => String(p.id) === String(mapped.id) ? mapped : p)
+                    : [mapped, ...list],
+                }
+              }
+              return current
+            })
+          }
+          scheduleDebouncedReload()
+        }
+      )
       .subscribe()
 
     // Refetch otomatis saat browser/tab kembali aktif/fokus
@@ -317,16 +376,32 @@ function MainWorkspace() {
   }
 
   const saveAppointment = async (appointment) => {
-    const isUpdate = (workspace?.appointments || []).some((item) => item.id === appointment.id)
-    const savedAppointment = await saveAppointmentRequest(appointment, currentUser)
+    const isUpdate = (workspace?.appointments || []).some((item) => String(item.id) === String(appointment.id))
+    const savedResult = await saveAppointmentRequest(appointment, currentUser)
+    const { process: newProcess, ...savedAppointment } = savedResult
     setWorkspace((current) => {
-      if (!current) return { customers: [], appointments: [savedAppointment], followUps: [] }
-      const exists = current.appointments.some((item) => item.id === savedAppointment.id)
+      if (!current) {
+        return {
+          customers: [],
+          appointments: [savedAppointment],
+          followUps: [],
+          processes: newProcess ? [newProcess] : [],
+        }
+      }
+      const exists = current.appointments.some((item) => String(item.id) === String(savedAppointment.id))
+      const existingProcesses = current.processes || []
+      const nextProcesses = newProcess
+        ? existingProcesses.some((p) => String(p.id) === String(newProcess.id))
+          ? existingProcesses.map((p) => String(p.id) === String(newProcess.id) ? newProcess : p)
+          : [newProcess, ...existingProcesses]
+        : existingProcesses
+
       return {
         ...current,
         appointments: exists
-          ? current.appointments.map((item) => item.id === savedAppointment.id ? savedAppointment : item)
+          ? current.appointments.map((item) => String(item.id) === String(savedAppointment.id) ? savedAppointment : item)
           : [...current.appointments, savedAppointment],
+        processes: nextProcesses,
       }
     })
     if (isUpdate) {
@@ -339,11 +414,70 @@ function MainWorkspace() {
     return savedAppointment
   }
 
-  const saveVisit = async (appointment) => {
-    setWorkspace((current) => ({
-      ...current,
-      appointments: current.appointments.map((item) => item.id === appointment.id ? appointment : item),
-    }))
+  const applyOutcomeResultToWorkspace = useCallback((result) => {
+    if (!result) return
+    const {
+      nextAppointment,
+      process: updatedProcess,
+      createdFollowUp,
+      closedFollowUpIds = [],
+      ...updatedMeeting
+    } = result
+
+    const closedSet = new Set((closedFollowUpIds || []).map((id) => String(id)))
+    const closedStatus = updatedMeeting.status === 'Reschedule' || updatedMeeting.status === 'Batal'
+      ? 'Dibatalkan'
+      : 'Selesai'
+    const closedAt = updatedMeeting.completedAt || updatedMeeting.executedAt || new Date().toISOString()
+
+    setWorkspace((current) => {
+      if (!current) return current
+
+      // 1. Update current meeting + append nextAppointment if created
+      let nextAppointments = (current.appointments || []).map((item) =>
+        String(item.id) === String(updatedMeeting.id) ? updatedMeeting : item
+      )
+      if (!nextAppointments.some((item) => String(item.id) === String(updatedMeeting.id))) {
+        nextAppointments = [...nextAppointments, updatedMeeting]
+      }
+      if (nextAppointment && !nextAppointments.some((item) => String(item.id) === String(nextAppointment.id))) {
+        nextAppointments = [...nextAppointments, nextAppointment]
+      }
+
+      // 2. Update or insert process
+      const currentProcesses = current.processes || []
+      const nextProcesses = updatedProcess
+        ? currentProcesses.some((p) => String(p.id) === String(updatedProcess.id))
+          ? currentProcesses.map((p) => String(p.id) === String(updatedProcess.id) ? updatedProcess : p)
+          : [updatedProcess, ...currentProcesses]
+        : currentProcesses
+
+      // 3. Close affected follow-ups (preserving history) + prepend createdFollowUp
+      let nextFollowUps = (current.followUps || []).map((item) => {
+        if (!closedSet.has(String(item.id))) return item
+        return {
+          ...item,
+          status: closedStatus,
+          resultNotes: item.resultNotes || updatedMeeting.notes || '',
+          completedAt: closedStatus === 'Selesai' ? (item.completedAt || closedAt) : item.completedAt,
+          updatedAt: closedAt,
+        }
+      })
+      if (createdFollowUp && !nextFollowUps.some((item) => String(item.id) === String(createdFollowUp.id))) {
+        nextFollowUps = [createdFollowUp, ...nextFollowUps]
+      }
+
+      return {
+        ...current,
+        appointments: nextAppointments,
+        processes: nextProcesses,
+        followUps: nextFollowUps,
+      }
+    })
+  }, [])
+
+  const saveVisit = async (outcomeResult) => {
+    applyOutcomeResultToWorkspace(outcomeResult)
   }
 
   const deleteAppointment = async (appointmentId) => {
@@ -355,9 +489,40 @@ function MainWorkspace() {
   }
 
   const saveFollowUp = async (followUp) => {
+    const isEditing = Boolean(followUp?.id)
+    if (!isEditing) {
+      const { followUp: savedFollowUp, appointment: createdAppointment, process: createdProcess } =
+        await createLinkedFollowUpWithSchedule(followUp, currentUser)
+
+      setWorkspace((current) => {
+        if (!current) {
+          return {
+            customers: [],
+            appointments: createdAppointment ? [createdAppointment] : [],
+            followUps: [savedFollowUp],
+            processes: createdProcess ? [createdProcess] : [],
+          }
+        }
+        const nextAppointments = createdAppointment && !(current.appointments || []).some((a) => String(a.id) === String(createdAppointment.id))
+          ? [...(current.appointments || []), createdAppointment]
+          : (current.appointments || [])
+        const nextProcesses = createdProcess && !(current.processes || []).some((p) => String(p.id) === String(createdProcess.id))
+          ? [createdProcess, ...(current.processes || [])]
+          : (current.processes || [])
+
+        return {
+          ...current,
+          appointments: nextAppointments,
+          processes: nextProcesses,
+          followUps: [savedFollowUp, ...(current.followUps || [])],
+        }
+      })
+      return savedFollowUp
+    }
+
     const savedFollowUp = await saveFollowUpRequest(followUp, currentUser)
     setWorkspace((current) => {
-      if (!current) return { customers: [], appointments: [], followUps: [savedFollowUp] }
+      if (!current) return { customers: [], appointments: [], followUps: [savedFollowUp], processes: [] }
       const exists = (current.followUps || []).some((item) => String(item.id) === String(savedFollowUp.id))
       return {
         ...current,
@@ -369,7 +534,26 @@ function MainWorkspace() {
     return savedFollowUp
   }
 
-  const completeFollowUp = async (followUpId, resultNotes) => {
+  const completeFollowUp = async (followUpId, resultNotes, finishProcess = false, followUpItem = null) => {
+    const targetAptId = followUpItem?.appointmentId || null
+
+    if (finishProcess && targetAptId) {
+      const targetApt = (workspace?.appointments || []).find((a) => String(a.id) === String(targetAptId))
+      if (targetApt && targetApt.status !== 'Selesai') {
+        // Satu RPC atomik menutup rangkaian, pertemuan terakhir, dan seluruh follow-up aktif rangkaian ini!
+        const result = await recordVisitMeetingOutcome(
+          targetApt,
+          {
+            status: 'Selesai',
+            notes: resultNotes || 'Seluruh proses kunjungan nasabah selesai',
+          },
+          currentUser
+        )
+        applyOutcomeResultToWorkspace(result)
+        return
+      }
+    }
+
     const updated = await completeFollowUpRequest(followUpId, resultNotes, currentUser)
     setWorkspace((current) => ({
       ...current,
@@ -390,14 +574,6 @@ function MainWorkspace() {
           ? (updated || { ...item, status: 'Dibatalkan' })
           : item
       ),
-    }))
-  }
-
-  const deleteFollowUp = async (followUpId) => {
-    await deleteFollowUpRequest(followUpId, currentUser)
-    setWorkspace((current) => ({
-      ...current,
-      followUps: (current?.followUps || []).filter((item) => String(item.id) !== String(followUpId)),
     }))
   }
 
@@ -425,6 +601,7 @@ function MainWorkspace() {
           <Page
             customers={workspace.customers}
             appointments={workspace.appointments}
+            processes={workspace.processes || []}
             followUps={workspace.followUps || []}
             onSaveCustomer={saveCustomer}
             onDeleteCustomer={deleteCustomer}
@@ -434,7 +611,6 @@ function MainWorkspace() {
             onSaveFollowUp={saveFollowUp}
             onCompleteFollowUp={completeFollowUp}
             onCancelFollowUp={cancelFollowUp}
-            onDeleteFollowUp={deleteFollowUp}
             onNotify={setToast}
             onNavigate={handleNavigate}
             isAdmin={isAdmin}

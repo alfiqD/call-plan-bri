@@ -16,16 +16,17 @@ import AppointmentForm from '../components/AppointmentForm'
 import StatusBadge from '../components/StatusBadge'
 import VisitUpdateModal from '../components/VisitUpdateModal'
 import { formatDate, getAppointmentDateTime, getCustomer, localDateKey } from '../data/workspace'
+import { getMeetingOutcome } from '../services/visitMetrics'
 
 const RouteMapModal = lazy(() => import('../components/RouteMapModal'))
 
 function SchedulePage({
   customers = [],
   appointments = [],
+  processes = [],
   onSaveAppointment,
   onDeleteAppointment,
   onSaveVisit,
-  onSaveFollowUp,
   onNotify,
 }) {
   const today = localDateKey()
@@ -44,7 +45,7 @@ function SchedulePage({
 
   const filteredAppointments = monthAppointments.filter((appointment) => (
     (view === 'calendar' ? appointment.date === selectedDate : true)
-    && (statusFilter === 'Semua status' || appointment.status === statusFilter)
+    && (statusFilter === 'Semua status' || getMeetingOutcome(appointment) === statusFilter)
   ))
 
   const upcoming = appointments
@@ -77,10 +78,16 @@ function SchedulePage({
     return savedAppointment
   }
 
-  const saveVisit = async (appointment) => {
-    await onSaveVisit(appointment)
+  const saveVisit = async (result) => {
+    await onSaveVisit(result)
     setModal(null)
-    onNotify('Hasil kunjungan berhasil diperbarui.')
+    onNotify(
+      result?.nextAppointment
+        ? `Hasil pertemuan tersimpan & Pertemuan #${result.nextAppointment.meetingSequence || ''} dibuat untuk ${result.nextAppointment.date}.`
+        : result?.status === 'Selesai'
+          ? 'Rangkaian proses kunjungan berhasil ditandai Selesai.'
+          : 'Hasil pertemuan berhasil diperbarui.'
+    )
   }
 
   const deleteAppointment = async (appointment) => {
@@ -174,7 +181,7 @@ function SchedulePage({
               className="form-control h-8 min-w-36 appearance-none pr-8 text-xs font-medium"
               aria-label="Filter status kunjungan"
             >
-              {['Semua status', 'Terjadwal', 'Execute', 'Selesai', 'Reschedule', 'Tidak ditemui', 'Dibatalkan'].map((status) => (
+              {['Semua status', 'Terjadwal', 'Execute', 'Selesai', 'Follow Up', 'Reschedule', 'Tidak ditemui', 'Batal'].map((status) => (
                 <option key={status}>{status}</option>
               ))}
             </select>
@@ -249,13 +256,16 @@ function SchedulePage({
                       <div className="mt-1 hidden space-y-1 sm:block">
                         {dayAppointments.slice(0, 2).map((appointment) => {
                           const cust = getCustomer(customers, appointment.customerId)
-                          const statusBg = appointment.status === 'Selesai'
+                          const outcome = getMeetingOutcome(appointment)
+                          const statusBg = outcome === 'Selesai'
                             ? 'bg-emerald-50 text-emerald-700'
-                            : appointment.status === 'Execute'
+                            : outcome === 'Execute'
                               ? 'bg-indigo-50 text-indigo-700'
-                              : appointment.status === 'Reschedule'
-                                ? 'bg-amber-50 text-amber-700'
-                                : 'bg-blue-50 text-[#00529b]'
+                              : outcome === 'Follow Up'
+                                ? 'bg-sky-50 text-sky-700'
+                                : outcome === 'Reschedule'
+                                  ? 'bg-amber-50 text-amber-700'
+                                  : 'bg-blue-50 text-[#00529b]'
                           return (
                             <div
                               key={appointment.id}
@@ -444,9 +454,10 @@ function SchedulePage({
         <VisitUpdateModal
           appointment={modal.appointment}
           customer={getCustomer(customers, modal.appointment.customerId)}
+          process={processes.find((p) => String(p.id) === String(modal.appointment.processId)) || null}
+          appointments={appointments}
           onClose={() => setModal(null)}
           onSubmit={saveVisit}
-          onScheduleFollowUp={onSaveFollowUp}
         />
       )}
       {modal?.type === 'map' && (
@@ -459,6 +470,8 @@ function SchedulePage({
 }
 
 function AppointmentRow({ appointment, customer, onMap, onEdit, onVisit, onDelete }) {
+  const outcome = getMeetingOutcome(appointment)
+  const isFinalized = ['Selesai', 'Follow Up', 'Reschedule', 'Tidak ditemui', 'Batal'].includes(outcome)
   return (
     <div className="flex flex-col justify-between gap-3 px-4 py-3.5 transition hover:bg-[#f9fbfe] sm:flex-row sm:items-center sm:px-5">
       <div className="flex min-w-0 items-start gap-3">
@@ -472,7 +485,12 @@ function AppointmentRow({ appointment, customer, onMap, onEdit, onVisit, onDelet
             <span className="text-[13px] font-semibold text-slate-900">
               {customer?.name || 'Nasabah dihapus'}
             </span>
-            <StatusBadge status={appointment.status} />
+            {appointment.meetingSequence && (
+              <span className="rounded border border-[#00529b]/20 bg-[#eaf3fb] px-1.5 py-0.5 text-[9.5px] font-bold text-[#00529b]">
+                Pertemuan #{appointment.meetingSequence}
+              </span>
+            )}
+            <StatusBadge status={outcome} />
             {appointment.priority === 'Tinggi' && (
               <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[9.5px] font-bold text-rose-600">
                 Prio
@@ -497,7 +515,7 @@ function AppointmentRow({ appointment, customer, onMap, onEdit, onVisit, onDelet
           onClick={onVisit}
           className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#00529b] px-3.5 py-1.5 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#00447f] active:translate-y-px sm:flex-none"
         >
-          {appointment.status === 'Terjadwal' ? 'Check-in' : 'Hasil'}
+          {isFinalized ? 'Lihat Hasil' : 'Update Hasil'}
         </button>
         {customer?.address && (
           <button
@@ -510,24 +528,28 @@ function AppointmentRow({ appointment, customer, onMap, onEdit, onVisit, onDelet
             <Navigation size={15} />
           </button>
         )}
-        <button
-          type="button"
-          onClick={onEdit}
-          title="Ubah Jadwal"
-          className="flex size-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b]"
-          aria-label="Ubah Jadwal"
-        >
-          <Pencil size={15} />
-        </button>
-        <button
-          type="button"
-          onClick={onDelete}
-          title="Hapus Jadwal"
-          className="flex size-10 items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:bg-rose-50"
-          aria-label="Hapus Jadwal"
-        >
-          <Trash2 size={15} />
-        </button>
+        {!isFinalized && (
+          <>
+            <button
+              type="button"
+              onClick={onEdit}
+              title="Ubah Jadwal"
+              className="flex size-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b]"
+              aria-label="Ubah Jadwal"
+            >
+              <Pencil size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={onDelete}
+              title="Hapus Jadwal"
+              className="flex size-10 items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:bg-rose-50"
+              aria-label="Hapus Jadwal"
+            >
+              <Trash2 size={15} />
+            </button>
+          </>
+        )}
       </div>
     </div>
   )

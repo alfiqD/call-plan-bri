@@ -5,9 +5,9 @@ import RMDashboardView from './dashboard/RMDashboardView'
 function DashboardPage({
   customers,
   appointments,
+  processes = [],
   followUps = [],
   onSaveVisit,
-  onSaveFollowUp,
   onNotify,
   onNavigate,
   isAdmin,
@@ -20,6 +20,7 @@ function DashboardPage({
       <AdminDashboardView
         customers={customers}
         appointments={appointments}
+        processes={processes}
         followUps={followUps}
         onNavigate={onNavigate}
         userProfile={profile}
@@ -31,9 +32,9 @@ function DashboardPage({
     <RMDashboardView
       customers={customers}
       appointments={appointments}
+      processes={processes}
       followUps={followUps}
       onSaveVisit={onSaveVisit}
-      onSaveFollowUp={onSaveFollowUp}
       onNotify={onNotify}
       onNavigate={onNavigate}
       userProfile={profile}

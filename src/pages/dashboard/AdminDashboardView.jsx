@@ -19,7 +19,13 @@ import { formatDate, localDateKey } from '../../data/workspace'
 import { getFollowUpStatusInfo } from '../../services/followUp'
 import { AUDIT_ACTIONS, fetchAuditLogs } from '../../services/auditLog'
 import { isSupabaseConfigured, supabase } from '../../services/supabase'
-import { calculateVisitMetrics, getWeekDateRange } from '../../services/visitMetrics'
+import {
+  calculateProcessMetrics,
+  calculateVisitMetrics,
+  getMeetingOutcome,
+  getWeekDateRange,
+  resolveVisitCompletionDate,
+} from '../../services/visitMetrics'
 
 const actionLabels = {
   [AUDIT_ACTIONS.LOGIN]: 'Login',
@@ -30,11 +36,18 @@ const actionLabels = {
   [AUDIT_ACTIONS.CREATE_JADWAL]: 'Buat Jadwal',
   [AUDIT_ACTIONS.UPDATE_JADWAL]: 'Ubah Jadwal',
   [AUDIT_ACTIONS.DELETE_JADWAL]: 'Hapus Jadwal',
-  [AUDIT_ACTIONS.CHECK_IN_VISIT]: 'Check-in GPS',
-  [AUDIT_ACTIONS.COMPLETE_VISIT_ADMINISTRATION]: 'Selesaikan Administrasi',
-  visit_administration_completed: 'Selesaikan Administrasi',
+  [AUDIT_ACTIONS.CHECK_IN_VISIT]: 'Update Kunjungan',
+  [AUDIT_ACTIONS.EXECUTE_VISIT]: 'Hasil Execute',
+  check_in_visit: 'Update Kunjungan',
+  check_in_completed: 'Update Kunjungan',
+  check_in: 'Update Kunjungan',
+  [AUDIT_ACTIONS.COMPLETE_VISIT]: 'Kunjungan Selesai',
+  [AUDIT_ACTIONS.COMPLETE_VISIT_ADMINISTRATION]: 'Kunjungan Selesai',
+  visit_administration_completed: 'Kunjungan Selesai',
+  visit_completed: 'Kunjungan Selesai',
   [AUDIT_ACTIONS.RESCHEDULE_VISIT]: 'Reschedule',
   [AUDIT_ACTIONS.UNMET_VISIT]: 'Tidak Ditemui',
+  [AUDIT_ACTIONS.CANCEL_VISIT]: 'Kunjungan Dibatalkan',
   [AUDIT_ACTIONS.CREATE_FOLLOW_UP]: 'Buat Follow-up',
   [AUDIT_ACTIONS.UPDATE_FOLLOW_UP]: 'Ubah Follow-up',
   [AUDIT_ACTIONS.COMPLETE_FOLLOW_UP]: 'Selesaikan Follow-up',
@@ -47,8 +60,16 @@ const actionColors = {
   [AUDIT_ACTIONS.DELETE_JADWAL]: 'bg-rose-50 text-rose-700 border-rose-200',
   [AUDIT_ACTIONS.RESCHEDULE_VISIT]: 'bg-amber-50 text-amber-700 border-amber-200',
   [AUDIT_ACTIONS.CHECK_IN_VISIT]: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  [AUDIT_ACTIONS.EXECUTE_VISIT]: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  check_in_visit: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  check_in_completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  check_in: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  [AUDIT_ACTIONS.COMPLETE_VISIT]: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  [AUDIT_ACTIONS.COMPLETE_VISIT_ADMINISTRATION]: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   visit_administration_completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  visit_completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   [AUDIT_ACTIONS.UNMET_VISIT]: 'bg-rose-50 text-rose-700 border-rose-200',
+  [AUDIT_ACTIONS.CANCEL_VISIT]: 'bg-slate-100 text-slate-600 border-slate-200',
   [AUDIT_ACTIONS.CREATE_JADWAL]: 'bg-blue-50 text-[#00529b] border-blue-200',
   [AUDIT_ACTIONS.UPDATE_JADWAL]: 'bg-blue-50 text-[#00529b] border-blue-200',
   [AUDIT_ACTIONS.COMPLETE_FOLLOW_UP]: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -120,6 +141,7 @@ function SectionHeader({ icon: Icon, title, subtitle, trailing }) {
 function AdminDashboardView({
   customers = [],
   appointments = [],
+  processes = [],
   followUps = [],
   onNavigate,
 }) {
@@ -246,32 +268,43 @@ function AdminDashboardView({
     () => appointments.filter((appointment) => selectedRmId === 'Semua' || appointment.rmId === selectedRmId),
     [appointments, selectedRmId]
   )
+  const selectedRmProcesses = useMemo(
+    () => processes.filter((proc) => selectedRmId === 'Semua' || proc.rmId === selectedRmId),
+    [processes, selectedRmId]
+  )
   const visitMetrics = useMemo(
     () => calculateVisitMetrics(selectedRmAppointments, dateRange),
     [selectedRmAppointments, dateRange]
   )
+  const processMetrics = useMemo(
+    () => calculateProcessMetrics(selectedRmProcesses, selectedRmAppointments, dateRange),
+    [selectedRmProcesses, selectedRmAppointments, dateRange]
+  )
+  const closedProcessIds = useMemo(
+    () => new Set(processes.filter((p) => p.status === 'selesai' || p.status === 'batal').map((p) => String(p.id))),
+    [processes]
+  )
   const overdueFollowUpCount = useMemo(() => {
     return filteredFollowUps.filter((f) => {
+      if (f.processId && closedProcessIds.has(String(f.processId))) return false
       const { isOverdue } = getFollowUpStatusInfo(f, todayIso)
       return isOverdue
     }).length
-  }, [filteredFollowUps, todayIso])
+  }, [filteredFollowUps, closedProcessIds, todayIso])
 
   const rmPerformance = useMemo(() => {
     return rmList.map((rm) => {
       const allRmAppointments = appointments.filter((a) => a.rmId === rm.id)
       const rmApts = allRmAppointments.filter((appointment) => {
         const scheduledInPeriod = appointment.date >= dateRange.start && appointment.date <= dateRange.end
-        const completedDate = appointment.checkInAt
-          ? localDateKey(new Date(appointment.checkInAt))
-          : appointment.date
+        const completedDate = resolveVisitCompletionDate(appointment)
         const completedInPeriod = appointment.status === 'Selesai' &&
-          completedDate >= dateRange.start && completedDate <= dateRange.end
+          Boolean(completedDate && completedDate >= dateRange.start && completedDate <= dateRange.end)
         return scheduledInPeriod || completedInPeriod
       })
       const rmFollowUps = followUps.filter((f) => {
         const inDate = f.date >= dateRange.start && f.date <= dateRange.end
-        return inDate && f.rmId === rm.id
+        return inDate && f.rmId === rm.id && (!f.processId || !closedProcessIds.has(String(f.processId)))
       })
 
       const metrics = calculateVisitMetrics(allRmAppointments, dateRange)
@@ -285,7 +318,7 @@ function AdminDashboardView({
         followUps: rmFollowUps,
       }
     })
-  }, [rmList, appointments, followUps, dateRange, todayIso])
+  }, [rmList, appointments, followUps, closedProcessIds, dateRange, todayIso])
 
   const handleResetFilters = () => {
     setFilterMode('weekly')
@@ -298,9 +331,9 @@ function AdminDashboardView({
 
   const kpiMetrics = [
     { label: 'RM Terdaftar', value: rmList.length, helper: `${rmList.filter((r) => r.status === 'approved').length} aktif`, icon: UsersRound, tone: 'blue', featured: true },
-    { label: 'Total Jadwal', value: visitMetrics.plannedCount, helper: 'Periode ini', icon: CalendarDays, tone: 'blue' },
-    { label: 'Kunjungan Selesai', value: visitMetrics.completedCount, helper: 'Realisasi', icon: CalendarCheck2, tone: 'emerald' },
-    { label: 'Perlu Tindak Lanjut', value: visitMetrics.rescheduledCount + visitMetrics.notMetCount, helper: `${visitMetrics.rescheduledCount} Reschedule · ${visitMetrics.notMetCount} Tidak Ditemui`, icon: RotateCcw, tone: 'amber' },
+    { label: 'Total Pertemuan', value: visitMetrics.plannedCount, helper: `${processMetrics.activeProcessCount} rangkaian aktif · ${visitMetrics.executeCount} Execute`, icon: CalendarDays, tone: 'blue' },
+    { label: 'Pertemuan Selesai', value: visitMetrics.completedCount, helper: `${processMetrics.completedProcessCount} rangkaian tuntas`, icon: CalendarCheck2, tone: 'emerald' },
+    { label: 'Follow Up & Ulang', value: visitMetrics.followUpCount + visitMetrics.rescheduledCount + visitMetrics.notMetCount, helper: `${visitMetrics.followUpCount} FU · ${visitMetrics.rescheduledCount} Reschedule`, icon: RotateCcw, tone: 'amber' },
     { label: 'FU Terlambat', value: overdueFollowUpCount, helper: 'Perlu tindakan', icon: Clock3, tone: 'rose' },
   ]
 
@@ -316,7 +349,7 @@ function AdminDashboardView({
             Dashboard Monitoring
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            Monitoring jadwal kunjungan, validasi GPS, dan capaian Relationship Manager
+            Monitoring jadwal kunjungan, tindak lanjut, dan capaian Relationship Manager
           </p>
         </div>
 
@@ -503,7 +536,7 @@ function AdminDashboardView({
                     return `Hapus jadwal ${log.details?.customerName ? `nasabah ${log.details.customerName}` : ''}`
                   }
                   if (log.action === AUDIT_ACTIONS.CHECK_IN_VISIT) {
-                    return `Check-in GPS divalidasi (jarak ${log.details?.distanceMeters ?? '±0'} m)`
+                    return `Kunjungan dilaksanakan`
                   }
                   if (log.action === AUDIT_ACTIONS.CREATE_JADWAL) {
                     return `Jadwal baru: ${log.details?.date ? formatDate(log.details.date) : ''} ${log.details?.time || ''}`
@@ -768,16 +801,18 @@ function AdminDashboardView({
                         className="flex flex-col justify-between gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-xs transition hover:border-[#00529b]/25 hover:bg-[#f9fbfe] sm:flex-row sm:items-center"
                       >
                         <div className="min-w-0">
-                          <p className="font-semibold text-slate-900">{cust?.name || `Nasabah #${apt.customerId}`}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-semibold text-slate-900">{cust?.name || `Nasabah #${apt.customerId}`}</p>
+                            {apt.meetingSequence && (
+                              <span className="rounded bg-[#eaf3fb] px-1.5 py-0.5 text-[9.5px] font-bold text-[#00529b]">
+                                Pertemuan #{apt.meetingSequence}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-slate-500">{formatDate(apt.date)} · {apt.time} · {apt.purpose}</p>
                         </div>
                         <div className="flex items-center gap-2">
-                          <StatusBadge status={apt.status} />
-                          {apt.checkInDistanceMeters !== undefined && apt.checkInDistanceMeters !== null && (
-                            <span className="font-mono text-[10px] font-semibold text-emerald-600">
-                              ±{apt.checkInDistanceMeters}m
-                            </span>
-                          )}
+                          <StatusBadge status={getMeetingOutcome(apt)} />
                         </div>
                       </div>
                     )

@@ -1,8 +1,44 @@
 import { useEffect, useState, useMemo, useCallback } from 'react'
-import { Check, RefreshCw, Search, ShieldAlert, X } from 'lucide-react'
+import {
+  Briefcase,
+  Calendar,
+  Check,
+  Eye,
+  Mail,
+  MapPin,
+  Phone,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  UserCheck,
+  UserX,
+  Users,
+  X,
+} from 'lucide-react'
+import Modal from '../../components/Modal'
 import { supabase } from '../../services/supabase'
 import { useAuth } from '../../context/useAuth'
 import { AUDIT_ACTIONS, ENTITY_TYPES, recordAuditEvent } from '../../services/auditLog'
+
+const JENIS_RM_DESC = {
+  RMFT: 'RMFT (Funding & Transaction)',
+  RMSME: 'RMSME (Small Medium Enterprise)',
+}
+
+function formatRegistrationDate(iso) {
+  if (!iso) return '-'
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso))
+  } catch {
+    return iso
+  }
+}
 
 const STATUS_LABEL = {
   approved: 'Aktif',
@@ -84,9 +120,12 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(() => Boolean(supabase))
   const [error, setError] = useState('')
-  const [filterStatus, setFilterStatus] = useState('Semua')
+  const [activeTab, setActiveTab] = useState('pending') // 'pending' | 'approved' | 'rejected'
   const [searchQuery, setSearchQuery] = useState('')
   const [updatingId, setUpdatingId] = useState(null)
+  const [detailUser, setDetailUser] = useState(null)
+  const [rejectTarget, setRejectTarget] = useState(null)
+  const [rejectionReason, setRejectionReason] = useState('')
 
   const fetchUsers = useCallback(async () => {
     if (!supabase) return
@@ -124,7 +163,11 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
     return () => { isActive = false }
   }, [])
 
-  const handleUpdateStatus = async (userId, targetRole, targetStatus) => {
+  const handleUpdateStatus = async (userId, targetRole, targetStatus, reason = '') => {
+    if (!isUserAdmin) {
+      alert('Hanya Administrator yang berwenang mengubah status persetujuan akun.')
+      return
+    }
     setUpdatingId(userId)
     try {
       const { error: rpcErr } = await supabase.rpc('admin_approve_user', {
@@ -146,7 +189,6 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
 
         if (directErr) throw directErr
       } else if (targetRole === 'admin') {
-        // Double safety: pastikan kolom jenis_rm di profiles di-set ke null bahkan jika RPC di database belum diperbarui
         const { error: cleanErr } = await supabase
           .from('profiles')
           .update({ jenis_rm: null })
@@ -157,11 +199,13 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
         }
       }
 
+      const nowIso = new Date().toISOString()
       setUsers((current) => current.map((u) => u.id === userId ? {
         ...u,
         role: targetRole,
         status: targetStatus,
         jenis_rm: targetRole === 'admin' ? null : u.jenis_rm,
+        approved_at: targetStatus === 'approved' ? nowIso : null,
       } : u))
 
       const action = targetStatus === 'approved'
@@ -169,12 +213,17 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
         : targetStatus === 'rejected'
           ? AUDIT_ACTIONS.REJECT_USER
           : AUDIT_ACTIONS.UPDATE_ROLE
+      const cleanReason = reason.trim()
       void recordAuditEvent({
         action,
         entityType: ENTITY_TYPES.PROFILE,
         entityId: userId,
         actor: { id: user?.id, email: user?.email, nama: profile?.nama, role: profile?.role || 'admin' },
-        details: { targetRole, targetStatus },
+        details: {
+          targetRole,
+          targetStatus,
+          ...(cleanReason ? { rejectionReason: cleanReason } : {}),
+        },
       })
 
       onNotify?.(`Pengguna berhasil diperbarui (${targetRole.toUpperCase()} · ${targetStatus})`)
@@ -186,18 +235,62 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
     }
   }
 
+  const openRejectModal = (targetUser) => {
+    setRejectTarget(targetUser)
+    setRejectionReason('')
+  }
+
+  const confirmReject = async (e) => {
+    e.preventDefault()
+    if (!rejectTarget) return
+    await handleUpdateStatus(rejectTarget.id, rejectTarget.role || 'rm', 'rejected', rejectionReason)
+    setRejectTarget(null)
+    setRejectionReason('')
+  }
+
+  // Counts for each tab badge
+  const pendingCount = useMemo(() => users.filter((u) => u.status === 'pending').length, [users])
+  const approvedCount = useMemo(() => users.filter((u) => u.status === 'approved').length, [users])
+  const rejectedCount = useMemo(() => users.filter((u) => u.status === 'rejected').length, [users])
+
+  const tabs = [
+    {
+      id: 'pending',
+      label: 'Pengajuan Akun RM',
+      icon: UserCheck,
+      count: pendingCount,
+      countBadgeClass: pendingCount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600',
+    },
+    {
+      id: 'approved',
+      label: 'Pengguna Terdaftar',
+      icon: Users,
+      count: approvedCount,
+      countBadgeClass: 'bg-emerald-100 text-emerald-800',
+    },
+    {
+      id: 'rejected',
+      label: 'Pengajuan Ditolak',
+      icon: UserX,
+      count: rejectedCount,
+      countBadgeClass: rejectedCount > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600',
+    },
+  ]
+
   const filteredUsers = useMemo(() => {
     return users.filter((u) => {
-      const matchesStatus = filterStatus === 'Semua' || u.status === filterStatus
+      const matchesTab = u.status === activeTab
+      if (!matchesTab) return false
+
+      if (!searchQuery.trim()) return true
       const q = searchQuery.toLowerCase()
-      const matchesSearch = (
+      return (
         u.nama?.toLowerCase().includes(q) ||
         u.email?.toLowerCase().includes(q) ||
         u.jenis_rm?.toLowerCase().includes(q)
       )
-      return matchesStatus && matchesSearch
     })
-  }, [users, filterStatus, searchQuery])
+  }, [users, activeTab, searchQuery])
 
   if (!isUserAdmin) {
     return (
@@ -259,32 +352,52 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
         </div>
       )}
 
-      {/* ── Filter & Search Bar ─────────────────────────────────────── */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:flex-row md:items-center md:justify-between">
-        <div className="relative w-full md:max-w-xs">
+      {/* ── Clean 3-Tab Navigation ──────────────────────────────────── */}
+      <div className="border-b border-slate-200">
+        <nav className="-mb-px flex space-x-2 sm:space-x-4 overflow-x-auto pb-1" aria-label="Tabs Pengguna">
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id
+            const Icon = tab.icon
+            return (
+              <button
+                type="button"
+                key={tab.id}
+                onClick={() => {
+                  setActiveTab(tab.id)
+                  setSearchQuery('')
+                }}
+                className={`inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-semibold transition ${
+                  isActive
+                    ? 'border-[#00529b] text-[#00529b]'
+                    : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                }`}
+              >
+                <Icon size={15} />
+                <span>{tab.label}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${tab.countBadgeClass}`}>
+                  {tab.count}
+                </span>
+              </button>
+            )
+          })}
+        </nav>
+      </div>
+
+      {/* ── Search Bar ─────────────────────────────────────────────── */}
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full sm:max-w-xs">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama atau email..."
+            placeholder={`Cari di ${tabs.find((t) => t.id === activeTab)?.label}...`}
             className="form-control pl-9 text-xs"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-slate-200/80 bg-slate-50 p-0.5">
-          {['Semua', 'pending', 'approved', 'rejected'].map((st) => (
-            <button
-              key={st}
-              onClick={() => setFilterStatus(st)}
-              className={`rounded-[6px] px-3 py-1.5 text-[11.5px] font-semibold transition-all ${filterStatus === st
-                ? 'bg-white text-[#00529b] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
-                : 'text-slate-500 hover:text-slate-800'
-                }`}
-            >
-              {st === 'pending' ? 'Menunggu' : st === 'approved' ? 'Disetujui' : st === 'rejected' ? 'Ditolak' : 'Semua'}
-            </button>
-          ))}
-        </div>
+        <p className="text-xs text-slate-500">
+          Menampilkan <strong className="font-semibold text-slate-700">{filteredUsers.length}</strong> akun
+        </p>
       </div>
 
       {/* ── Desktop Table View ──────────────────────────────────────── */}
@@ -332,58 +445,95 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                     </td>
                     <td className="px-5 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        {u.status !== 'approved' && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleUpdateStatus(u.id, u.role || 'rm', 'approved')}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#00529b] px-2.5 py-1 text-[11px] font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#00447f] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <Check size={11} /> Setujui
-                          </button>
+                        {/* Tab 1: Pengajuan Akun RM (pending) */}
+                        {activeTab === 'pending' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setDetailUser(u)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b]"
+                            >
+                              <Eye size={13} /> Lihat Detail
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleUpdateStatus(u.id, u.role || 'rm', 'approved')}
+                              className="inline-flex items-center gap-1 rounded-md bg-[#00529b] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#00447f] disabled:opacity-50"
+                            >
+                              <Check size={13} /> Setujui
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openRejectModal(u)}
+                              className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-medium text-rose-600 shadow-2xs transition hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              <X size={13} /> Tolak
+                            </button>
+                          </>
                         )}
 
-                        {u.role !== 'admin' ? (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => {
-                              if (window.confirm(`Angkat ${u.nama || u.email} menjadi Admin?`)) {
-                                handleUpdateStatus(u.id, 'admin', 'approved')
-                              }
-                            }}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            Jadikan Admin
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => {
-                              if (window.confirm(`Ubah peran ${u.nama || u.email} menjadi RM?`)) {
-                                handleUpdateStatus(u.id, 'rm', 'approved')
-                              }
-                            }}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            Ubah ke RM
-                          </button>
+                        {/* Tab 2: Pengguna Terdaftar (approved) */}
+                        {activeTab === 'approved' && (
+                          <>
+                            {u.role !== 'admin' ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  if (window.confirm(`Angkat ${u.nama || u.email} menjadi Admin?`)) {
+                                    handleUpdateStatus(u.id, 'admin', 'approved')
+                                  }
+                                }}
+                                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:opacity-50"
+                              >
+                                Jadikan Admin
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  if (window.confirm(`Ubah peran ${u.nama || u.email} menjadi RM?`)) {
+                                    handleUpdateStatus(u.id, 'rm', 'approved')
+                                  }
+                                }}
+                                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:opacity-50"
+                              >
+                                Ubah ke RM
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                if (window.confirm(`Nonaktifkan / tolak akun ${u.nama || u.email}?`)) {
+                                  handleUpdateStatus(u.id, u.role, 'rejected')
+                                }
+                              }}
+                              title="Tolak / Nonaktifkan"
+                              className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                              aria-label="Tolak akun"
+                            >
+                              <X size={14} />
+                            </button>
+                          </>
                         )}
 
-                        {u.status !== 'rejected' && (
+                        {/* Tab 3: Pengajuan Ditolak (rejected) */}
+                        {activeTab === 'rejected' && (
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => {
-                              if (window.confirm(`Tolak akun ${u.nama || u.email}?`)) {
-                                handleUpdateStatus(u.id, u.role, 'rejected')
+                              if (window.confirm(`Setujui ulang akun ${u.nama || u.email}?`)) {
+                                handleUpdateStatus(u.id, u.role || 'rm', 'approved')
                               }
                             }}
-                            className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40"
-                            aria-label="Tolak akun"
+                            className="inline-flex items-center gap-1 rounded-md bg-[#00529b] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#00447f] disabled:opacity-50"
                           >
-                            <X size={14} />
+                            <Check size={13} /> Setujui Ulang
                           </button>
                         )}
                       </div>
@@ -396,7 +546,13 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                 <tr>
                   <td colSpan="7" className="py-12 text-center">
                     <ShieldAlert className="mx-auto mb-1.5 size-8 text-slate-300" />
-                    <p className="text-xs text-slate-400">Tidak ada pengguna yang sesuai dengan filter.</p>
+                    <p className="text-xs text-slate-400">
+                      {activeTab === 'pending'
+                        ? 'Tidak ada pengajuan akun RM yang menunggu persetujuan.'
+                        : activeTab === 'approved'
+                          ? 'Belum ada pengguna terdaftar.'
+                          : 'Tidak ada pengajuan yang ditolak.'}
+                    </p>
                   </td>
                 </tr>
               )}
@@ -442,56 +598,94 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-100 bg-slate-50/60 px-3 py-2">
-                  {u.status !== 'approved' && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleUpdateStatus(u.id, u.role || 'rm', 'approved')}
-                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#00529b] px-3 py-1.5 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#00447f] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Check size={13} /> Setujui
-                    </button>
+                  {/* Tab 1: Pengajuan Akun RM */}
+                  {activeTab === 'pending' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setDetailUser(u)}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b]"
+                      >
+                        <Eye size={13} /> Lihat Detail
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleUpdateStatus(u.id, u.role || 'rm', 'approved')}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#00529b] px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#00447f] disabled:opacity-50"
+                      >
+                        <Check size={13} /> Setujui
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openRejectModal(u)}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-600 shadow-2xs transition hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <X size={13} /> Tolak
+                      </button>
+                    </>
                   )}
-                  {u.role !== 'admin' ? (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => {
-                        if (window.confirm(`Angkat ${u.nama || u.email} menjadi Admin?`)) {
-                          handleUpdateStatus(u.id, 'admin', 'approved')
-                        }
-                      }}
-                      className="inline-flex min-h-[38px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Jadikan Admin
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => {
-                        if (window.confirm(`Ubah peran ${u.nama || u.email} menjadi RM?`)) {
-                          handleUpdateStatus(u.id, 'rm', 'approved')
-                        }
-                      }}
-                      className="inline-flex min-h-[38px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Ubah ke RM
-                    </button>
+
+                  {/* Tab 2: Pengguna Terdaftar */}
+                  {activeTab === 'approved' && (
+                    <>
+                      {u.role !== 'admin' ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            if (window.confirm(`Angkat ${u.nama || u.email} menjadi Admin?`)) {
+                              handleUpdateStatus(u.id, 'admin', 'approved')
+                            }
+                          }}
+                          className="inline-flex min-h-[38px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:opacity-50"
+                        >
+                          Jadikan Admin
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            if (window.confirm(`Ubah peran ${u.nama || u.email} menjadi RM?`)) {
+                              handleUpdateStatus(u.id, 'rm', 'approved')
+                            }
+                          }}
+                          className="inline-flex min-h-[38px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:opacity-50"
+                        >
+                          Ubah ke RM
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          if (window.confirm(`Tolak / nonaktifkan akun ${u.nama || u.email}?`)) {
+                            handleUpdateStatus(u.id, u.role, 'rejected')
+                          }
+                        }}
+                        className="flex size-9.5 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                        aria-label="Tolak akun"
+                      >
+                        <X size={14} />
+                      </button>
+                    </>
                   )}
-                  {u.status !== 'rejected' && (
+
+                  {/* Tab 3: Pengajuan Ditolak */}
+                  {activeTab === 'rejected' && (
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => {
-                        if (window.confirm(`Tolak akun ${u.nama || u.email}?`)) {
-                          handleUpdateStatus(u.id, u.role, 'rejected')
+                        if (window.confirm(`Setujui ulang akun ${u.nama || u.email}?`)) {
+                          handleUpdateStatus(u.id, u.role || 'rm', 'approved')
                         }
                       }}
-                      className="flex size-9.5 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40"
-                      aria-label="Tolak akun"
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#00529b] px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#00447f] disabled:opacity-50"
                     >
-                      <X size={14} />
+                      <Check size={13} /> Setujui Ulang
                     </button>
                   )}
                 </div>
@@ -501,10 +695,151 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
         ) : !loading ? (
           <div className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white p-8 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <ShieldAlert size={20} className="text-slate-300" />
-            <p className="text-[11.5px] text-slate-400">Tidak ada pengguna yang sesuai dengan filter.</p>
+            <p className="text-[11.5px] text-slate-400">
+              {activeTab === 'pending'
+                ? 'Tidak ada pengajuan akun RM yang menunggu persetujuan.'
+                : activeTab === 'approved'
+                  ? 'Belum ada pengguna terdaftar.'
+                  : 'Tidak ada pengajuan yang ditolak.'}
+            </p>
           </div>
         ) : null}
       </div>
+
+      {/* ── Modal Detail Pendaftar (Read-Only, Tidak Mengubah Status) ─── */}
+      {detailUser && (
+        <Modal
+          title="Detail Pendaftaran Akun"
+          description="Tinjau data pendaftar sebelum melakukan persetujuan atau penolakan. Membuka detail ini tidak mengubah status akun."
+          onClose={() => setDetailUser(null)}
+        >
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-[#00529b]/20 bg-[#eaf3fb] text-xs font-bold text-[#00529b]">
+                  {(detailUser.nama || detailUser.email || 'RM').slice(0, 2).toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-slate-900">{detailUser.nama || '-'}</p>
+                  <p className="truncate font-mono text-xs text-slate-500">{detailUser.email || '-'}</p>
+                </div>
+              </div>
+              <StatusBadge status={detailUser.status} />
+            </div>
+
+            <dl className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
+              <div className="rounded-lg border border-slate-200/80 bg-white p-3">
+                <dt className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+                  <Mail size={12} /> Email Terdaftar
+                </dt>
+                <dd className="mt-1 break-all font-medium text-slate-800">{detailUser.email || '-'}</dd>
+              </div>
+
+              {(detailUser.no_hp || detailUser.phone) && (
+                <div className="rounded-lg border border-slate-200/80 bg-white p-3">
+                  <dt className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+                    <Phone size={12} /> Nomor Telepon
+                  </dt>
+                  <dd className="mt-1 font-medium text-slate-800">{detailUser.no_hp || detailUser.phone}</dd>
+                </div>
+              )}
+
+              <div className="rounded-lg border border-slate-200/80 bg-white p-3">
+                <dt className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+                  <Briefcase size={12} /> Jenis RM &amp; Peran
+                </dt>
+                <dd className="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-slate-800">
+                  <RoleBadge role={detailUser.role} />
+                  {detailUser.role !== 'admin' && (
+                    <span className="text-slate-700">
+                      {JENIS_RM_DESC[detailUser.jenis_rm] || 'Belum Ditentukan'}
+                    </span>
+                  )}
+                </dd>
+              </div>
+
+              <div className="rounded-lg border border-slate-200/80 bg-white p-3">
+                <dt className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+                  <MapPin size={12} /> Wilayah Tugas
+                </dt>
+                <dd className="mt-1 font-medium text-slate-800">
+                  {detailUser.assigned_area || 'KCP Iskandar Palembang'}
+                </dd>
+              </div>
+
+              <div className="rounded-lg border border-slate-200/80 bg-white p-3 sm:col-span-2">
+                <dt className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+                  <Calendar size={12} /> Tanggal Pendaftaran
+                </dt>
+                <dd className="mt-1 font-medium text-slate-800">
+                  {formatRegistrationDate(detailUser.created_at)}
+                </dd>
+                {detailUser.approved_at && (
+                  <p className="mt-1 text-[11px] text-emerald-700">
+                    Disetujui pada: {formatRegistrationDate(detailUser.approved_at)}
+                  </p>
+                )}
+              </div>
+            </dl>
+
+            <div className="flex justify-end border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setDetailUser(null)}
+                className="button-secondary !min-h-[40px]"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Modal Konfirmasi Penolakan dengan Alasan Penolakan ──────── */}
+      {rejectTarget && (
+        <Modal
+          title="Tolak Pengajuan Akun RM"
+          description={`Konfirmasi penolakan akun untuk ${rejectTarget.nama || rejectTarget.email}.`}
+          onClose={() => setRejectTarget(null)}
+        >
+          <form onSubmit={confirmReject} className="space-y-4">
+            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-900">
+              <p className="font-semibold">{rejectTarget.nama || '-'}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-rose-700">
+                {rejectTarget.email} · {JENIS_RM_DESC[rejectTarget.jenis_rm] || 'RM'}
+              </p>
+            </div>
+
+            <label className="form-label">
+              Alasan Penolakan (Opsional — tercatat di Audit Log)
+              <textarea
+                rows={3}
+                value={rejectionReason}
+                onChange={(e) => setRejectionReason(e.target.value)}
+                placeholder="Contoh: Email bukan pegawai KCP Iskandar Palembang atau data spesialisasi belum sesuai..."
+                className="form-control mt-1 text-xs"
+              />
+            </label>
+
+            <div className="flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="button-secondary !min-h-[40px]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={updatingId === rejectTarget.id}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                <X size={14} /> Konfirmasi Penolakan
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   )
 }

@@ -14,7 +14,7 @@ import VisitUpdateModal from '../../components/VisitUpdateModal'
 import CustomerDistributionMap from '../../components/CustomerDistributionMap'
 import { formatDate, getCustomer, localDateKey } from '../../data/workspace'
 import { calculateFollowUpMetrics, getFollowUpStatusInfo } from '../../services/followUp'
-import { calculateVisitMetrics, getWeekDateRange } from '../../services/visitMetrics'
+import { calculateProcessMetrics, calculateVisitMetrics, getMeetingOutcome, getWeekDateRange } from '../../services/visitMetrics'
 
 const TONE = {
   blue: { icon: 'text-[#00529b]', accent: '#00529b', value: 'text-slate-900' },
@@ -75,9 +75,9 @@ function SectionHeader({ icon: Icon, title, subtitle, trailing }) {
 function RMDashboardView({
   customers = [],
   appointments = [],
+  processes = [],
   followUps = [],
   onSaveVisit,
-  onSaveFollowUp,
   onNotify,
   onNavigate,
   userProfile,
@@ -101,9 +101,24 @@ function RMDashboardView({
     [appointments, periodRange]
   )
 
+  const processMetrics = useMemo(
+    () => calculateProcessMetrics(processes, appointments, periodRange),
+    [processes, appointments, periodRange]
+  )
+
+  const closedProcessIds = useMemo(
+    () => new Set(processes.filter((p) => p.status === 'selesai' || p.status === 'batal').map((p) => String(p.id))),
+    [processes]
+  )
+
+  const activeFollowUps = useMemo(
+    () => followUps.filter((f) => f.status === 'Belum Dilakukan' && (!f.processId || !closedProcessIds.has(String(f.processId)))),
+    [followUps, closedProcessIds]
+  )
+
   const followUpMetrics = useMemo(() => {
-    return calculateFollowUpMetrics(followUps, today)
-  }, [followUps, today])
+    return calculateFollowUpMetrics(activeFollowUps, today)
+  }, [activeFollowUps, today])
 
   const todayAppointments = useMemo(() => {
     return appointments
@@ -210,27 +225,27 @@ function RMDashboardView({
         </div>
       )}
 
-      {/* ── KPI Cards (4 kartu esensial, ringkas & hemat ruang) ──────── */}
+      {/* ── KPI Cards (Membedakan Pertemuan vs Rangkaian Proses) ─────── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <MetricCard
-          label="Jadwal Minggu Ini"
+          label="Pertemuan Minggu Ini"
           value={visitMetrics.plannedCount}
-          helper="Rencana kunjungan"
+          helper={`${processMetrics.activeProcessCount} rangkaian aktif · ${visitMetrics.executeCount} Execute`}
           icon={CalendarDays}
           tone="blue"
           featured
         />
         <MetricCard
-          label="Kunjungan Selesai"
+          label="Pertemuan Selesai"
           value={visitMetrics.completedCount}
-          helper="Realisasi kunjungan"
+          helper={`${processMetrics.completedProcessCount} rangkaian tuntas`}
           icon={CalendarCheck2}
           tone="emerald"
         />
         <MetricCard
-          label="Perlu Tindak Lanjut"
-          value={visitMetrics.rescheduledCount + visitMetrics.notMetCount}
-          helper={`${visitMetrics.rescheduledCount} Reschedule · ${visitMetrics.notMetCount} Tidak ditemui`}
+          label="Follow Up & Ulang"
+          value={visitMetrics.followUpCount + visitMetrics.rescheduledCount + visitMetrics.notMetCount}
+          helper={`${visitMetrics.followUpCount} Follow Up · ${visitMetrics.rescheduledCount} Reschedule`}
           icon={RotateCcw}
           tone="amber"
         />
@@ -281,7 +296,12 @@ function RMDashboardView({
                         <span className="truncate text-[13px] font-semibold text-slate-900">
                           {customer?.name || `Nasabah #${item.customerId}`}
                         </span>
-                        <StatusBadge status={item.status} />
+                        {item.meetingSequence && (
+                          <span className="rounded border border-[#00529b]/20 bg-[#eaf3fb] px-1.5 py-0.5 text-[9.5px] font-bold text-[#00529b]">
+                            Pertemuan #{item.meetingSequence}
+                          </span>
+                        )}
+                        <StatusBadge status={getMeetingOutcome(item)} />
                         {item.priority === 'Tinggi' && (
                           <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[9.5px] font-bold text-rose-600">
                             Prioritas
@@ -306,7 +326,9 @@ function RMDashboardView({
                         onClick={() => setVisitAppointment(item)}
                         className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#00529b] px-4 py-2 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#00447f] active:translate-y-px sm:w-auto"
                       >
-                        {item.status === 'Execute' ? 'Tahap Administrasi' : item.status === 'Selesai' ? 'Lihat Hasil' : 'Check-in GPS'}
+                        {['Selesai', 'Follow Up', 'Reschedule', 'Tidak ditemui', 'Batal'].includes(getMeetingOutcome(item))
+                          ? 'Lihat Hasil'
+                          : 'Update Hasil'}
                       </button>
                     </div>
                   </div>
@@ -340,8 +362,7 @@ function RMDashboardView({
           />
 
           <div className="divide-y divide-slate-100">
-            {followUps
-              .filter((f) => f.status === 'Belum Dilakukan')
+            {activeFollowUps
               .slice(0, 4)
               .map((f) => {
                 const cust = customers.find((c) => String(c.id) === String(f.customerId))
@@ -370,7 +391,7 @@ function RMDashboardView({
                   </div>
                 )
               })}
-            {followUps.filter((f) => f.status === 'Belum Dilakukan').length === 0 && (
+            {activeFollowUps.length === 0 && (
               <div className="flex flex-col items-center gap-1 p-6 text-center">
                 <Clock3 size={18} className="text-slate-300" />
                 <p className="text-[11px] text-slate-400">Semua tindak lanjut telah selesai.</p>
@@ -396,12 +417,10 @@ function RMDashboardView({
         <VisitUpdateModal
           appointment={visitAppointment}
           customer={getCustomer(customers, visitAppointment.customerId)}
+          process={processes.find((p) => String(p.id) === String(visitAppointment.processId)) || null}
+          appointments={appointments}
           onClose={() => setVisitAppointment(null)}
           onSubmit={handleSaveVisit}
-          onScheduleFollowUp={async (followUpData) => {
-            await onSaveFollowUp(followUpData)
-            onNotify?.('Tindak lanjut berhasil dijadwalkan.')
-          }}
         />
       )}
     </div>

@@ -12,9 +12,13 @@
 > 1. **Dilarang Mengubah Aturan Bisnis Inti Tanpa Izin**:
 >    - Role aplikasi **hanya dua**: `admin` dan `rm`. Jangan menambahkan role baru tanpa persetujuan eksplisit.
 >    - Alur status registrasi adalah `pending` ➔ `approved` / `rejected`. Akun baru **tidak boleh** langsung aktif secara otomatis.
->    - **Alur Status Kunjungan**:
->      - RM melakukan check-in GPS lapangan berjarak maksimal **100 meter** dari koordinat nasabah melalui RPC `submit_visit_for_administration` (yang secara internal memvalidasi toleransi jarak melalui fungsi `check_in_visit`). Status kunjungan berpindah menjadi **`execute`** (tahap administrasi).
->      - Status **`selesai`** merupakan tahap akhir setelah proses administrasi dituntaskan oleh **Admin** melalui RPC `complete_visit_administration`. RM biasa **tidak dapat** langsung menandai jadwal menjadi `selesai`.
+>    - **Alur Status Kunjungan & Rangkaian Multi-Pertemuan**:
+>      - **GPS Check-in Tidak Aktif**: Validasi lokasi wajib, radius geofence, dan pencatatan check-in GPS tidak digunakan pada alur aplikasi aktif. Kolom/timestamp GPS lama tetap dipertahankan sebagai data historis/kompatibilitas, bukan prasyarat proses. `navigator.geolocation` hanya digunakan oleh peta rute untuk menentukan titik awal navigasi, bukan untuk memvalidasi kunjungan.
+>      - **Satu Rangkaian Proses Banyak Pertemuan (`visit_processes`)**: Satu nasabah dapat memiliki satu rangkaian proses (`visit_processes`) yang terdiri dari banyak pertemuan permanen pada `jadwal_kunjungans` (`process_id`, `meeting_sequence = 1, 2, 3, ...`). Setiap pertemuan memiliki record tersendiri dan **tidak pernah menimpa** tanggal/catatan pertemuan sebelumnya.
+>      - Status **`follow_up`** menandakan pertemuan terlaksana dan memerlukan tindak lanjut berulang. Sistem menyimpan catatan pertemuan saat ini secara permanen, membuat jadwal pertemuan baru (`meeting_sequence + 1`), dan membuat agenda di tabel `follow_ups` secara atomik.
+>      - Status **`execute`** menandakan nasabah menyetujui penawaran tetapi rangkaian proses belum selesai. RM dapat menjadwalkan pertemuan lanjutan (mis. jadwal akad/pencairan) agar catatan `Execute` tetap utuh.
+>      - Status **`selesai`** menutup rangkaian proses ini secara atomik, ditetapkan langsung oleh RM (maupun Admin) dari halaman Jadwal Kunjungan, Follow Up, atau Dashboard. Seluruh agenda Follow Up aktif milik rangkaian ini otomatis ditandai selesai tanpa menghapus riwayat dan tanpa menyentuh rangkaian lain nasabah yang sama.
+>      - **Riwayat Follow Up Permanen**: Hard-delete pada `follow_ups` telah dinonaktifkan di UI dan RLS database; pembatalan menggunakan status `Dibatalkan`.
 > 2. **Status Fitur Foto Bukti Kunjungan**:
 >    - Fitur upload foto bukti kunjungan **sudah tidak digunakan pada frontend** (komponen upload dan berkas service storage telah dihilangkan dari antarmuka pengguna).
 >    - Kolom `foto_lokasi` dan `foto_kunjungan` pada tabel `jadwal_kunjungans` serta bucket Supabase Storage `visit-evidence` merupakan peninggalan skema lama (*legacy schema*) dan tidak memiliki pemanggilan aktif di aplikasi. Jangan membuat kode baru atau dokumentasi yang mengesankan upload foto adalah fitur aktif.
@@ -39,10 +43,10 @@
 | **Nama Aplikasi** | e-VisitBRI |
 | **Status Deployment** | **Aktif Berjalan di Vercel Production** |
 | **Domain Production** | [https://call-plan-bri.vercel.app](https://call-plan-bri.vercel.app) |
-| **Unit Testing** | **95 test cases lulus (100%)** pada 18 test suites (`node --test`) |
-| **Linting** | **0 error, 0 warning** (`eslint .`) |
-| **Production Build** | **Berhasil dikompilasi** via Vite ke folder `dist/` |
-| **Database & Auth** | Supabase PostgreSQL aktif, RLS aktif, RPC aktif, Migrasi `20261125000001` (Monitoring Terpusat) diterapkan |
+| **Unit Testing** | **130 test cases lulus (100%)** pada 22 test suites (`npm test`) |
+| **Linting** | **0 error, 0 warning** (`npm run lint`) |
+| **Production Build** | **Berhasil** via Vite; build terakhir mengompilasi 2.072 modul dan memberi peringatan non-fatal untuk chunk JavaScript utama sekitar 583 kB (> 500 kB) |
+| **Database & Auth** | Supabase PostgreSQL aktif, RLS aktif, RPC atomik multi-pertemuan (`20261201000002`), Monitoring Terpusat (`20261125000001`) |
 | **Pemetaan Digital** | OpenStreetMap (OSM) gratis via Leaflet & React-Leaflet |
 | **Desain Antarmuka** | Responsif Desktop (Sidebar lg+) & Mobile/Tablet (Bottom Nav RM & Admin, Kartu RM, Filter Peta) |
 
@@ -53,22 +57,22 @@
 ### 2.1 Identitas Sistem
 - **Nama Sistem**: e-VisitBRI
 - **Pengguna Sasaran**: Relationship Manager (RM) dan Supervisor/Admin Bank BRI KCP Iskandar Palembang.
-- **Fungsi Utama**: Perencanaan jadwal kunjungan (call plan), pemetaan lokasi sebaran nasabah, validasi kehadiran fisik berbasis GPS geofencing, pencatatan hasil kunjungan ke tahap administrasi (*execute*), penyelesaian administrasi oleh Admin (*selesai*), pemantauan tindak lanjut (*follow-up*), dan analitik kinerja RM secara real-time.
+- **Fungsi Utama**: Perencanaan jadwal kunjungan (call plan), pemetaan lokasi sebaran nasabah, rute navigasi, pencatatan hasil kunjungan langsung (*execute*, *follow-up*, *reschedule*, *tidak ditemui*, *batal*, *selesai*), penetapan status tuntas (*selesai*) oleh RM maupun Admin, pemantauan tindak lanjut (*follow-up*), dan analitik kinerja RM secara real-time.
 
 ### 2.2 Latar Belakang dan Permasalahan
 Aktivitas kunjungan nasabah oleh Relationship Manager merupakan pilar utama perbankan dalam menjaga kualitas portofolio kredit, menghimpun dana pihak ketiga (DPK), serta memitigasi risiko kredit bermasalah (NPL). Sebelum adanya e-VisitBRI, operasional KCP Iskandar Palembang menghadapi kendala:
 1. **Pencatatan Terfragmentasi**: Perencanaan kunjungan menggunakan media terpisah (catatan kertas, aplikasi pesan instan, atau spreadsheet lokal) yang rentan hilang dan sulit direkonsiliasi.
-2. **Ketiadaan Validasi Kehadiran Fisik**: Pimpinan/Admin sulit memverifikasi apakah RM benar-benar mendatangi lokasi nasabah atau melakukan kunjungan fiktif.
+2. **Ketiadaan Jejak Proses Terstruktur**: Hasil pertemuan, tindak lanjut, dan perubahan status sebelumnya belum tersimpan sebagai satu riwayat proses yang mudah dipantau.
 3. **Konflik Penjadwalan**: Terjadinya benturan jadwal kunjungan (*schedule collision*) pada jam yang sama oleh RM yang bersangkutan.
-4. **Pemisahan Tahap Lapangan dan Administrasi yang Tidak Jelas**: Tidak adanya pemisahan antara selesainya kunjungan fisik di lapangan dengan tuntasnya kelengkapan berkas administrasi kantor.
+4. **Ketidakjelasan Status Proses**: Tidak adanya pemantauan terstruktur antara kesepakatan lapangan, tindak lanjut berkas, dan penyelesaian tuntas kebutuhan nasabah.
 5. **Follow-up yang Terabaikan**: Komitmen hasil pertemuan (seperti janji setor, kelengkapan berkas restrukturisasi, atau penagihan) sering terlambat ditindaklanjuti karena tidak adanya pengingat terpusat.
 6. **Aksesibilitas Mobile Terbatas**: RM bekerja di lapangan menggunakan smartphone, sementara sistem pelaporan konvensional didesain kaku untuk layar komputer.
 
 ### 2.3 Solusi yang Dihadirkan e-VisitBRI
-- Peta sebaran nasabah interaktif berbasis OpenStreetMap tanpa biaya lisensi API.
-- Geofencing GPS check-in dengan toleransi radius maksimal 100 meter menggunakan formula Haversine yang divalidasi langsung di database server (PostgreSQL RPC `submit_visit_for_administration`).
-- Pembagian status dua tahap: kunjungan lapangan beralih ke status **`execute`** (tahap administrasi), lalu diresmikan ke status **`selesai`** oleh Admin setelah berkas tuntas.
-- Manajemen siklus hidup kunjungan dari perencanaan hingga tindak lanjut (*follow-up*).
+- Peta sebaran nasabah interaktif berbasis OpenStreetMap tanpa biaya lisensi API disertai rute navigasi.
+- Pencatatan hasil pertemuan tanpa menjadikan GPS Check-in sebagai prasyarat, mendukung fleksibilitas kerja RM di lapangan.
+- Fleksibilitas penetapan status hasil kunjungan: RM dapat mencatat hasil kesepakatan/proses ke status **`execute`**, atau langsung menetapkan status **`selesai`** jika seluruh urusan nasabah telah tuntas di lapangan maupun setelah tindak lanjut selesai. Admin tetap dapat mengawasi dan menyelesaikan administrasi.
+- Manajemen siklus hidup kunjungan dari perencanaan hingga tindak lanjut (*follow-up*) dengan agenda terjadwal.
 - Antarmuka responsif ramah satu tangan (*one-handed mobile navigation*) dengan Bottom Navigation khusus RM dan Bottom Navigation khusus Admin.
 
 ### 2.4 Wilayah Operasional, Dinamika Profil, dan Pemisahan Data Demo vs Produksi
@@ -103,7 +107,7 @@ graph TD
     subgraph Backend_Cloud ["Backend Terkelola (Supabase Cloud)"]
         E --> F["Supabase Auth (GoTrue)"]
         E --> G["PostgreSQL Database"]
-        
+
         subgraph Postgres_Security ["Lapisan Keamanan Database"]
             G --> H["Row Level Security (RLS)"]
             G --> I["Database Functions & RPC"]
@@ -194,7 +198,7 @@ Call-Plan/
     │   ├── LocationMap.jsx          # Peta penunjuk lokasi nasabah & rute OSRM
     │   ├── CustomerForm.jsx         # Form tambah & edit data nasabah
     │   ├── AppointmentForm.jsx      # Form tambah jadwal dengan deteksi bentrok
-    │   ├── VisitUpdateModal.jsx     # Modal check-in GPS & update status kunjungan
+    │   ├── VisitUpdateModal.jsx     # Modal update status hasil kunjungan & tindak lanjut
     │   ├── FollowUpFormModal.jsx    # Modal pencatatan tindak lanjut baru
     │   ├── CompleteFollowUpModal.jsx# Modal penyelesaian tindak lanjut
     │   ├── CustomerActivityTimelineModal.jsx # Modal riwayat kunjungan per nasabah
@@ -207,7 +211,7 @@ Call-Plan/
     │   ├── FollowUpPage.jsx         # Halaman manajemen tindak lanjut pertemuan
     │   ├── ReportsPage.jsx          # Halaman laporan aktivitas & ekspor data aman
     │   ├── admin/
-    │   │   ├── AdminUsersPage.jsx   # Persetujuan akun RM baru & manajemen role
+    │   │   ├── AdminUsersPage.jsx   # Manajemen pengguna (Tab Pengajuan RM, Terdaftar, Ditolak)
     │   │   └── AuditLogPage.jsx     # Pemantauan rekam jejak aktivitas sistem
     │   ├── auth/
     │   │   ├── LoginPage.jsx        # Halaman login dengan remember-me
@@ -223,10 +227,11 @@ Call-Plan/
         ├── followUp.js              # CRUD follow-up & filtering
         ├── auditLog.js              # Service pencatatan aktivitas pengguna
         ├── geocoding.js             # Integrasi geocoding alamat Nominatim OSM
-        ├── gpsValidation.js         # Kalkulasi Haversine client-side & penanganan GPS
+        ├── gpsValidation.js         # Utilitas legacy; bukan bagian dari alur check-in aktif
         ├── mapRouting.js            # Kalkulasi rute jalan menggunakan OSRM API
         ├── mapLinks.js              # Generator tautan navigasi eksternal OSM/Google Maps
-        └── visitMetrics.js          # Agregasi perhitungan metrik mingguan
+        ├── visitMetrics.js          # Agregasi perhitungan metrik mingguan
+        └── workspaceViewState.js    # Pemulihan ID halaman terakhir per sesi pengguna
 ```
 
 ---
@@ -247,8 +252,8 @@ Sistem menerapkan **Role-Based Access Control (RBAC)** ketat yang diatur pada ti
 | **Tambah / Edit Nasabah** | Ya | Ya | Ditolak |
 | **Hapus Nasabah (Soft Delete)**| Ya | Tidak (Hanya Admin) | Ditolak |
 | **Jadwal Kunjungan** | Pantau Semua RM | Kelola Jadwal Milik Sendiri | Ditolak |
-| **Check-in GPS Lapangan (`Execute`)** | Tidak (Non-operasional) | Ya (Jadwal Milik Sendiri) | Ditolak |
-| **Selesaikan Administrasi (`Selesai`)** | **Ya (Hak Khusus Admin)** | **Tidak (Ditolak)** | Ditolak |
+| **Pembaruan Hasil Kunjungan (`Execute`/`Follow Up`/`Reschedule`)** | Ya (Supervisi) | Ya (Jadwal Milik Sendiri) | Ditolak |
+| **Penetapan Status Selesai (`Selesai`)** | Ya (Supervisi/Administrasi) | Ya (Jadwal Milik Sendiri yang Tuntas) | Ditolak |
 | **Manajemen Follow-up** | Pantau Seluruh RM | Kelola Follow-up Sendiri | Ditolak |
 | **Ekspor Laporan (CSV/Cetak)** | Seluruh Aktivitas RM | Aktivitas Pribadi | Ditolak |
 
@@ -286,15 +291,15 @@ sequenceDiagram
     DB-->>DB: Simpan profiles (role='rm', status='pending', jenis_rm=meta)
     Auth-->>Frontend: Berhasil mendaftar
     Frontend-->>RM: Arahkan ke PendingApprovalPage
-    
+
     Note over RM,Admin: Akun berstatus PENDING tidak dapat mengakses data operasional
-    
+
     Admin->>Frontend: Buka AdminUsersPage
     Frontend->>DB: Ambil daftar user berstatus 'pending'
     Admin->>Frontend: Klik tombol "Setujui" (Approved)
     Frontend->>DB: UPDATE profiles SET status='approved' WHERE id=user_id
     DB-->>Frontend: Status diperbarui
-    
+
     RM->>Frontend: Login ulang
     Frontend->>DB: Cek status profil
     DB-->>Frontend: status == 'approved'
@@ -305,39 +310,51 @@ sequenceDiagram
 
 ### 6.2 Alur Pembuatan Jadwal dan Deteksi Bentrok (*Collision Detection*)
 
-Sebelum jadwal disimpan ke database, sistem frontend menjalankan algoritma deteksi bentrok pada [src/services/jadwalKunjungan.js](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/src/services/jadwalKunjungan.js):
+Sebelum jadwal disimpan ke database, sistem memeriksa bentrok per RM, tanggal, dan waktu melalui [src/services/jadwalKunjungan.js](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/src/services/jadwalKunjungan.js):
 1. Sistem mengambil daftar jadwal aktif milik RM pada tanggal yang sama.
 2. Memeriksa apakah terdapat jadwal lain dengan **jam yang persis sama**.
 3. **Pengecualian**: Jadwal yang sudah berstatus `tidak_ditemui` atau `batal` tidak dianggap bentrok karena slot waktu tersebut telah dibebaskan.
-4. Jika bentrok ditemukan, sistem menolak pembuatan jadwal dan menampilkan pesan peringatan kepada RM agar memilih jam alternatif.
+4. Saat Admin mengedit jadwal, RM pemilik dibaca dari record jadwal, bukan dari akun Admin yang sedang login. Kegagalan query pemeriksaan membatalkan penyimpanan.
+5. Form menolak submit berulang selama satu permintaan berjalan dan memakai kembali `request_id` untuk percobaan ulang dengan input yang sama.
+6. Pemeriksaan lalu penyimpanan belum menjadi operasi database yang terkunci per slot. Permintaan serentak dari tab/perangkat/pengguna berbeda masih dapat membuat bentrok; pengamanan form hanya mengurangi klik ganda dalam satu form.
 
 ---
 
 ### 6.3 Siklus Hidup Status Kunjungan
 
-Status kunjungan disimpan pada tabel `jadwal_kunjungans.status` dengan nilai PostgreSQL:
+Status pertemuan disimpan pada tabel `jadwal_kunjungans.status` dengan nilai PostgreSQL (dan terhubung ke `visit_processes` via `process_id` & `meeting_sequence`):
 
 | Nilai Database | Label Antarmuka | Aktor | Deskripsi & Prasyarat |
 |---|---|:---:|---|
-| `pending` | **Terjadwal** | RM / Admin | Jadwal awal yang direncanakan. Belum dieksekusi di lapangan. |
-| `execute` | **Tahap Administrasi** | RM | **Kunjungan lapangan selesai**. RM berhasil melakukan check-in GPS (jarak ≤ 100m) dan mengisi catatan hasil via RPC `submit_visit_for_administration`. Jadwal masuk ke antrean administrasi. |
-| `selesai` | **Selesai (Tuntas)** | **Admin** | **Tahap administrasi selesai**. Admin memeriksa kelengkapan berkas/laporan dan menyelesaikan kunjungan via RPC `complete_visit_administration`. RM biasa tidak dapat langsung memberi status ini. |
-| `reschedule` | **Reschedule** | RM / Admin | Jadwal diatur ulang ke tanggal/jam baru via RPC `reschedule_visit`. Jadwal lama dicatat ke `jadwal_history`. |
-| `tidak_ditemui` | **Tidak Ditemui** | RM | RM hadir di lokasi namun nasabah/PIC tidak berada di tempat. Dicatat via RPC `mark_visit_unmet` (disertai koordinat GPS kedatangan opsional). |
-| `batal` | **Dibatalkan** | RM / Admin | Rencana kunjungan dibatalkan sebelum dieksekusi (melalui pembaruan status langsung). |
+| `pending` | **Terjadwal** | RM / Admin | Jadwal pertemuan aktif yang direncanakan. Belum dicatat hasilnya. |
+| `follow_up` | **Follow Up** | RM / Admin | Pertemuan terlaksana, catatan disimpan permanen, dan sistem atomik membuat record jadwal pertemuan baru + agenda `follow_ups` untuk tanggal berikutnya. |
+| `execute` | **Execute (Dalam Proses)** | RM / Admin | Nasabah sepakat tetapi proses belum selesai (`executed_at`). RM dapat membuat jadwal pertemuan lanjutan tanpa menutup rangkaian. |
+| `selesai` | **Selesai (Tuntas)** | RM / Admin | Seluruh rangkaian proses nasabah tuntas (`completed_at`, `completed_by`). Menutup `visit_processes` terkait dan mengeluarkan agenda Follow Up aktif rangkaian ini dari daftar aktif tanpa menghapus riwayat. |
+| `reschedule` | **Reschedule** | RM / Admin | Nasabah berhalangan pada jadwal semula. Pertemuan lama dicatat permanen sebagai `reschedule` dan jadwal pengganti dibuat sebagai record baru (terpisah dari Follow Up). |
+| `tidak_ditemui` | **Tidak Ditemui** | RM / Admin | Nasabah/PIC tidak berada di tempat saat kunjungan (dapat sekaligus membuat jadwal ulang). |
+| `batal` | **Dibatalkan** | RM / Admin | Pertemuan dibatalkan dengan catatan alasan (menutup rangkaian jika tidak ada pertemuan aktif lain). |
+
+> [!NOTE]
+> **Arsitektur Satu Rangkaian Banyak Pertemuan (`visit_processes`)**:
+> - **Satu Pertemuan = Satu Record Permanen**: Ketika RM mencatat hasil `Follow Up`, `Execute` (dengan jadwal lanjutan), atau `Reschedule`, record pertemuan lama **tidak ditimpa**. Sistem secara atomik (via RPC `record_visit_meeting_outcome`) menyimpan catatan pertemuan saat ini, lalu membuat record jadwal pertemuan baru (`meeting_sequence + 1`) dalam `process_id` yang sama.
+> - **Pembedaan Follow Up vs Reschedule**: `Follow Up` memiliki status database sendiri (`follow_up`) dan selalu membuat agenda tindak lanjut di `follow_ups`; `Reschedule` berarti nasabah berhalangan pada jadwal semula sehingga pertemuan pengganti dibuat tanpa mencampuradukkannya dengan `Follow Up`.
+> - **Pemilik Follow Up Admin**: Jika Admin membuat Follow Up pada proses/jadwal yang sudah ada, `rm_id` tetap mengikuti RM pemilik proses/jadwal. Jika pemilik RM tidak dapat diverifikasi, penyimpanan ditolak; Admin tidak dijadikan pemilik pengganti.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending: Input Jadwal Kunjungan
-    
-    pending --> execute: RM Check-in GPS (≤ 100m) via submit_visit_for_administration
-    pending --> reschedule: Reschedule Tanggal & Jam via reschedule_visit
-    pending --> tidak_ditemui: Nasabah Tidak di Tempat via mark_visit_unmet
-    pending --> batal: Pembatalan Jadwal
-    
-    execute --> selesai: Admin Menyelesaikan Administrasi via complete_visit_administration
-    reschedule --> pending: Menjadi Jadwal Aktif Baru
-    
+    [*] --> pending: Buat Jadwal Pertemuan #1 (visit_processes: aktif)
+
+    pending --> follow_up: RM Hasil Follow Up (Buat Pertemuan #N+1 + Follow-up)
+    pending --> execute: RM Hasil Execute (visit_processes: execute, opsional Pertemuan #N+1)
+    pending --> selesai: RM / Admin Menetapkan Selesai (Tutup Rangkaian)
+    pending --> reschedule: Nasabah Berhalangan (Buat Jadwal Pengganti)
+    pending --> tidak_ditemui: Nasabah Tidak di Tempat
+    pending --> batal: Pembatalan Pertemuan
+
+    execute --> selesai: RM / Admin Menetapkan Selesai (Jika Tanpa Pertemuan Lanjutan)
+
+    follow_up --> [*]
+    reschedule --> [*]
     selesai --> [*]
     tidak_ditemui --> [*]
     batal --> [*]
@@ -345,50 +362,46 @@ stateDiagram-v2
 
 ---
 
-### 6.4 Alur Validasi Geofencing GPS Check-in (`submit_visit_for_administration`)
+### 6.4 Alur Pembaruan Hasil Pertemuan Atomik (`record_visit_meeting_outcome`)
 
-Validasi kehadiran fisik merupakan fitur inti integritas data operasional lapangan:
+Pembaruan hasil pertemuan dilakukan melalui satu pintu yang seragam dari **Jadwal Kunjungan**, **Follow Up**, maupun **Dashboard RM** menggunakan RPC PostgreSQL atomik `record_visit_meeting_outcome` (tanpa GPS check-in, dengan idempotensi `request_id`, dan pencatatan audit log tunggal):
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor RM as Relationship Manager
-    participant App as Mobile UI (VisitUpdateModal)
-    participant Browser as Browser Geolocation API
-    participant RPC as PostgreSQL (submit_visit_for_administration)
-    participant DB as PostgreSQL Tables
-    actor Admin as Administrator
+    participant App as UI Terpadu (VisitUpdateModal)
+    participant RPC as PostgreSQL RPC (record_visit_meeting_outcome)
+    participant DB as Tables (visit_processes, jadwal_kunjungans, follow_ups, jadwal_history, audit_logs)
 
-    RM->>App: Pilih Status "Execute" & Isi Catatan Hasil Lapangan
-    RM->>App: Klik "Kirim ke Tahap Administrasi"
-    App->>Browser: navigator.geolocation.getCurrentPosition()
-    Browser-->>App: Latitude, Longitude, Akurasi perangkat
-    
-    Note over App: Client melakukan pre-check akurasi GPS dan jarak
-    
-    App->>RPC: CALL submit_visit_for_administration(p_jadwal_id, p_lat, p_lng, p_notes, p_accuracy)
-    
-    Note over RPC: Server memanggil internal check_in_visit():<br/>Kalkulasi Haversine jarak d <= 100 Meter
-    
-    alt Jarak <= 100 Meter
-        RPC->>DB: UPDATE jadwal_kunjungans SET status='execute', check_in_at=NOW(), check_in_latitude=p_lat, check_in_longitude=p_lng
-        RPC->>DB: INSERT INTO jadwal_history (action_type='check_in', new_status='execute')
-        RPC-->>App: Success (status: 'execute', jarak: X meter)
-        App-->>RM: Kunjungan Terkirim ke Tahap Administrasi
-    else Jarak > 100 Meter
-        RPC-->>App: Exception: Lokasi check-in berada di luar radius 100 meter
-        App-->>RM: Peringatan: Anda berada di luar radius 100m dari lokasi nasabah
+    RM->>App: Buka Pertemuan dari SchedulePage / FollowUpPage / Dashboard
+    RM->>App: Pilih Hasil ("Follow Up" / "Execute" / "Selesai" / "Reschedule" / "Tidak Ditemui" / "Batal")
+    RM->>App: Isi Catatan & Tanggal Pertemuan Berikutnya (jika perlu)
+    RM->>App: Klik Simpan (dengan request_id idempotensi)
+    App->>RPC: CALL record_visit_meeting_outcome(...)
+
+    alt Hasil Follow Up
+        RPC->>DB: UPDATE pertemuan saat ini (status='follow_up', catatan permanen, completed_at)
+        RPC->>DB: UPDATE follow_ups aktif pertemuan ini -> status='Selesai'
+        RPC->>DB: INSERT jadwal_kunjungans baru (meeting_sequence+1, status='pending')
+        RPC->>DB: INSERT follow_ups baru tertaut ke process_id & pertemuan baru
+    else Hasil Execute
+        RPC->>DB: UPDATE pertemuan saat ini (status='execute', executed_at=NOW())
+        RPC->>DB: UPDATE visit_processes SET status='execute' (rangkaian belum ditutup)
+        RPC->>DB: Tutup follow_ups aktif pertemuan ini + opsional INSERT pertemuan lanjutan & follow_ups
+    else Hasil Selesai
+        RPC->>DB: UPDATE pertemuan akhir (status='selesai', completed_at=NOW(), completed_by=auth.uid())
+        RPC->>DB: UPDATE visit_processes SET status='selesai' (rangkaian ini saja)
+        RPC->>DB: UPDATE follow_ups aktif pada process_id ini -> status='Selesai' (riwayat utuh)
+    else Hasil Reschedule
+        RPC->>DB: UPDATE pertemuan lama (status='reschedule', tanggal lama tetap utuh)
+        RPC->>DB: INSERT jadwal_kunjungans pengganti (meeting_sequence+1, status='pending')
     end
 
-    Note over DB,Admin: Tahap Administrasi Kantor oleh Admin
+    RPC->>DB: INSERT jadwal_history + INSERT audit_logs (tunggal)
 
-    Admin->>App: Buka Kunjungan Berstatus "Execute" (Verifikasi Berkas)
-    Admin->>App: Klik "Selesaikan Administrasi"
-    App->>DB: CALL complete_visit_administration(p_jadwal_id)
-    DB->>DB: UPDATE jadwal_kunjungans SET status='selesai' WHERE id=p_jadwal_id AND status='execute'
-    DB->>DB: INSERT INTO audit_logs (action='visit_administration_completed')
-    DB-->>App: Success (status: 'selesai')
-    App-->>Admin: Administrasi Kunjungan Berhasil Diselesaikan
+    RPC-->>App: JSONB (process, current_meeting, next_meeting, created_follow_up, closed_follow_up_ids)
+    App-->>RM: UI Kalender, Follow Up, Timeline, Peta, & Rekapitulasi Sinkron
 ```
 
 ---
@@ -482,10 +495,10 @@ erDiagram
     PROFILES ||--o{ NASABAHS : "mengelola / mencatat"
     PROFILES ||--o{ FOLLOW_UPS : "bertanggung_jawab"
     PROFILES ||--o{ AUDIT_LOGS : "melakukan_aksi"
-    
+
     NASABAHS ||--o{ JADWAL_KUNJUNGANS : "dikunjungi_pada"
     NASABAHS ||--o{ FOLLOW_UPS : "memiliki_tindak_lanjut"
-    
+
     JADWAL_KUNJUNGANS ||--o{ JADWAL_HISTORY : "memiliki_riwayat_reschedule"
     JADWAL_KUNJUNGANS ||--o{ FOLLOW_UPS : "menghasilkan_tindak_lanjut"
 
@@ -535,9 +548,9 @@ erDiagram
         text prioritas "rendah | sedang | tinggi"
         text status "pending | execute | selesai | reschedule | tidak_ditemui | batal"
         text catatan_hasil
-        timestamp check_in_at
-        numeric check_in_latitude
-        numeric check_in_longitude
+        timestamp check_in_at "legacy; not required by active visit flow"
+        numeric check_in_latitude "legacy"
+        numeric check_in_longitude "legacy"
         text foto_lokasi "legacy - tidak digunakan di frontend"
         text foto_kunjungan "legacy - tidak digunakan di frontend"
         timestamp created_at
@@ -580,9 +593,20 @@ erDiagram
         uuid entity_id
         jsonb details
         text ip_address
+        text actor_email
+        text actor_name
+        text actor_role
         timestamp created_at
     }
 ```
+
+#### Catatan skema dan migration proses kunjungan
+
+Migration `20261201000001_allow_rm_complete_visit.sql` mengizinkan RM yang disetujui menyelesaikan jadwal miliknya dan mencatat perubahan status tanpa menghapus riwayat. Migration `20261201000002_visit_processes_multi_meeting.sql` menambahkan `visit_processes` sebagai induk rangkaian (`nasabah_id`, `rm_id`, judul, status, dan timestamp), serta kolom `process_id`, `meeting_sequence`, `next_visit_date`, `executed_at`, `completed_at`, `completed_by`, dan `request_id` pada jadwal. `follow_ups` dan `jadwal_history` juga memperoleh relasi proses dan idempotensi.
+
+Migration `20261201000003_repair_audit_logs_columns.sql` hanya menambahkan `actor_email`, `actor_name`, dan `actor_role` bertipe `TEXT` ke `audit_logs` menggunakan `ADD COLUMN IF NOT EXISTS`, lalu meminta PostgREST memuat ulang schema cache. Migration ini tidak menghapus tabel, kolom, maupun data. Migration dijalankan secara operasional melalui Supabase; frontend tidak menjalankan migration.
+
+Kolom `check_in_at`, `check_in_latitude`, dan `check_in_longitude` masih tercantum pada skema untuk kompatibilitas data historis. Kolom tersebut bukan validasi maupun prasyarat pada alur kunjungan aktif.
 
 ### 8.2 Arsitektur Monitoring Terpusat Kunjungan Nasabah (*Centralized Visit Monitoring*)
 
@@ -593,25 +617,27 @@ Untuk menyelesaikan inkonsistensi ini **tanpa melonggarkan RLS** (data catatan k
 #### 1. Lima Kolom Monitoring pada Tabel `nasabahs`
 Tabel `nasabahs` (yang memiliki kebijakan RLS `SELECT` terbuka bagi seluruh pengguna disetujui/`approved` pada cabang) diperkaya dengan 5 kolom denormalisasi terkontrol:
 - **`latest_visit_status`** (`TEXT` DEFAULT `'Belum Ada Jadwal'`): Status kunjungan operasional terpadu yang dibaca langsung oleh antarmuka peta untuk seluruh role (Admin, RMFT, RMSME).
-- **`latest_visit_rm_id`** (`UUID` REFERENCES `public.profiles(id)`): ID Relationship Manager pelaksana kunjungan fisik di lapangan. Nilai ini **hanya** diisi jika terbukti terdapat riwayat check-in fisik (`action_type = 'check_in'`) oleh pengguna ber-role `'rm'`.
+- **`latest_visit_rm_id`** (`UUID` REFERENCES `public.profiles(id)`): Diambil dari RM pemilik jadwal terpilih (`jadwal_kunjungans.rm_id`) jika profilnya ber-role `'rm'`. Nilai ini tidak bergantung pada check-in GPS.
 - **`latest_visit_date`** (`DATE`): Tanggal pelaksanaan atau perencanaan jadwal kunjungan yang menjadi representasi status terkini.
-- **`latest_status_changed_by`** (`UUID` REFERENCES `public.profiles(id)`): Akun pengguna yang melakukan aksi perubahan status terakhir pada jadwal target (terverifikasi dari `jadwal_history`).
+- **`latest_status_changed_by`** (`UUID` REFERENCES `public.profiles(id)`): Aktor perubahan status dari `completed_by` atau riwayat `jadwal_history`, dengan RM pemilik jadwal sebagai fallback.
 - **`latest_status_updated_at`** (`TIMESTAMPTZ`): Timestamp presisi saat status monitoring diperbarui.
 
 #### 2. Logika Penentuan Status (Tiering Priority Logic)
 Fungsi trigger database `public.sync_nasabah_visit_monitoring(p_nasabah_id)` mengevaluasi seluruh jadwal aktif milik nasabah yang bersangkutan dengan urutan prioritas ketat:
-1. **Tier 1 — `execute` Aktif**: Kunjungan fisik yang telah check-in dan berada dalam tahap administrasi kantor mendapatkan prioritas absolut tertinggi. Jika ada lebih dari satu, dipilih jadwal dengan `check_in_at` / `tanggal` terbaru.
-2. **Tier 2 — `pending` / `reschedule` Terdekat**: Rencana kunjungan aktif mendatang dengan tanggal terdekat (mendekati hari ini).
-3. **Tier 3 — `selesai` / `tidak_ditemui` Terbaru**: Riwayat kunjungan historis, diurutkan secara presisi menggunakan timestamp transisi status terakhir pada `jadwal_history.created_at` (bukan sekadar tanggal jadwal atau updated_at jadwal).
-4. **Fallback**: Status `'batal'` atau `'Belum Ada Jadwal'` jika nasabah tidak memiliki riwayat jadwal kunjungan.
+1. **Tier 1 — `execute` Aktif**: Jadwal atau rangkaian proses berstatus `execute` mendapatkan prioritas tertinggi; pemilihan jadwal menggunakan timestamp operasional (`completed_at`, `executed_at`, `updated_at`, `created_at`) dan tanggal/waktu jadwal, bukan `check_in_at`.
+2. **Tier 2 — `pending` Mendatang**: Agenda aktif hari ini atau mendatang.
+3. **Tier 3 — `follow_up` / `reschedule` pada proses aktif**.
+4. **Tier 4 — `selesai` / `tidak_ditemui` terbaru**.
+5. **Tier 5 — `pending` Terlewat**, kemudian `batal`; jika jadwal tidak ada, status menjadi `'Belum Ada Jadwal'`.
+Pemilihan dalam tier menggunakan timestamp operasional (`completed_at`, `executed_at`, `updated_at`, `created_at`), kemudian tanggal, waktu, dan ID jadwal.
 
 #### 3. Atribusi RM Pelaksana Lapangan yang Ketat
-- Identitas `latest_visit_rm_id` **hanya** diambil dari `jadwal_history.action_type = 'check_in'` yang aktornya (`changed_by`) terbukti memiliki `role = 'rm'` pada tabel `profiles`.
+- Identitas `latest_visit_rm_id` mengikuti `rm_id` pada jadwal terpilih apabila pemiliknya ber-role `rm`.
 - Berlaku untuk status `execute`, `selesai`, maupun `tidak_ditemui`.
-- Jika jadwal dibuat/diubah oleh Admin atau tidak terdapat bukti fisik check-in RM, nilai `latest_visit_rm_id` tetap `NULL`. Tidak ada fallback asumsi yang menyesatkan.
+- Perubahan aktor dan waktu status menggunakan `completed_by`, `completed_at`, `executed_at`, lalu riwayat status `jadwal_history` sebagai fallback. Tidak ada bukti GPS yang dipersyaratkan.
 
 #### 4. Integritas Transaksi dan Pencegahan Deadlock
-- **Deferred Trigger**: Trigger `trg_sync_nasabah_visit_monitoring` didefinisikan sebagai `AFTER INSERT OR UPDATE OR DELETE ON public.jadwal_kunjungans DEFERRABLE INITIALLY DEFERRED`. Trigger dieksekusi tepat sebelum `COMMIT`, menjamin seluruh entri pada `jadwal_history` yang di-insert oleh fungsi RPC (`check_in_visit`, `complete_visit_administration`, dll.) sudah tersimpan dan dapat dibaca.
+- **Deferred Trigger**: Trigger `trg_sync_nasabah_visit_monitoring` didefinisikan sebagai `AFTER INSERT OR UPDATE OR DELETE ON public.jadwal_kunjungans DEFERRABLE INITIALLY DEFERRED`. Trigger disinkronkan dengan hasil transaksi RPC kunjungan; ia tidak mensyaratkan fungsi check-in GPS.
 - **Global Row Locking**: Operasi penguncian baris nasabah menggunakan urutan deterministik (`ORDER BY id ASC FOR NO KEY UPDATE`), mencegah potensi deadlock jika terjadi perpindahan nasabah (`nasabah_id_lama` dan `nasabah_id_baru`) dalam transaksi bersamaan.
 
 #### 5. Supabase Realtime Sinkronisasi Tanpa Polling
@@ -638,33 +664,30 @@ Fungsi trigger database `public.sync_nasabah_visit_monitoring(p_nasabah_id)` men
 | `follow_ups` | `ALL` | RM mengelola follow-up miliknya; Admin memiliki hak akses penuh memantau seluruh tindak lanjut. |
 | `audit_logs` | `SELECT` | **Hanya Admin** yang diizinkan membaca rekam jejak audit sistem. |
 
+### Pemulihan sesi dan halaman saat tab kembali aktif
+
+Supabase Auth tetap mengelola persistensi dan refresh token. Event `TOKEN_REFRESHED` memperbarui sesi tanpa mengaktifkan ulang layar loading yang akan melepas workspace. Saat tab kembali fokus/terlihat, data operasional dan profil dimuat ulang tanpa reload dokumen. Jika tab dipulihkan setelah browser membuang prosesnya, aplikasi hanya menyimpan ID halaman terakhir di `sessionStorage`; setelah sesi dan profil tervalidasi, data workspace diambil kembali dari Supabase. Token, ID pengguna, dan data nasabah tidak disalin ke penyimpanan aplikasi.
+
 ### 9.2 Stored Procedures & Database Functions (RPC) Terverifikasi
 
-Berikut adalah fungsi RPC aktual yang didefinisikan dalam migration PostgreSQL dan dipanggil oleh frontend:
+Berikut adalah fungsi RPC penting yang didefinisikan dalam migration PostgreSQL. Fungsi yang aktif pada alur frontend dibedakan dari fungsi lama yang dipertahankan untuk kompatibilitas:
 
-1. **`submit_visit_for_administration`**
+1. **`submit_visit_for_administration` — fungsi legacy, bukan alur aktif**
    - **File Definisi**: [supabase/migrations/20261105000001_add_execute_visit_status.sql](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/supabase/migrations/20261105000001_add_execute_visit_status.sql)
-   - **Pemanggilan Frontend**: [src/services/jadwalKunjungan.js](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/src/services/jadwalKunjungan.js#L237)
+   - Fungsi dan kolom GPS dari migration lama dapat tetap ada pada database untuk kompatibilitas, tetapi frontend aktif tidak memanggil RPC ini dan tidak mensyaratkan check-in GPS untuk mencatat hasil pertemuan.
+
+2. **`create_visit_schedule` & `record_visit_meeting_outcome` (serta `complete_visit_result` / `complete_visit_administration`)**
+   - **File Definisi**: [supabase/migrations/20261201000002_visit_processes_multi_meeting.sql](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/supabase/migrations/20261201000002_visit_processes_multi_meeting.sql)
+   - **Pemanggilan Frontend**: [src/services/jadwalKunjungan.js](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/src/services/jadwalKunjungan.js)
    - **Parameter**:
      ```sql
-     submit_visit_for_administration(
-         p_jadwal_id BIGINT,
-         p_lat NUMERIC,
-         p_lng NUMERIC,
-         p_notes TEXT,
-         p_accuracy NUMERIC DEFAULT NULL
-     )
+     create_visit_schedule(p_nasabah_id, p_tanggal, p_waktu, p_tujuan, p_prioritas, p_process_id, p_rm_id, p_request_id)
+     record_visit_meeting_outcome(p_jadwal_id, p_outcome, p_notes, p_next_date, p_next_time, p_follow_up_type, p_request_id)
+     complete_visit_result(p_jadwal_id, p_notes) -- meneruskan ke record_visit_meeting_outcome(..., 'selesai', ...)
+     complete_visit_administration(p_jadwal_id)  -- kompatibilitas mundur, meneruskan ke record_visit_meeting_outcome
      ```
-   - **Peran**: Fungsi utama yang dipanggil saat RM melakukan check-in GPS. Fungsi ini memanggil fungsi internal `check_in_visit` untuk memvalidasi rumus Haversine jarak ≤ 100 meter, mencatat waktu dan koordinat kedatangan, serta mengalihkan status jadwal dari `pending` / `reschedule` menjadi **`execute`** (tahap administrasi).
-
-2. **`complete_visit_administration`**
-   - **File Definisi**: [supabase/migrations/20261105000001_add_execute_visit_status.sql](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/supabase/migrations/20261105000001_add_execute_visit_status.sql)
-   - **Pemanggilan Frontend**: [src/services/jadwalKunjungan.js](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/src/services/jadwalKunjungan.js#L267)
-   - **Parameter**:
-     ```sql
-     complete_visit_administration(p_jadwal_id BIGINT)
-     ```
-   - **Peran**: Fungsi khusus role **Admin**. Memverifikasi bahwa jadwal saat ini berstatus `execute` dan memiliki bukti check-in GPS, lalu mengubah statusnya secara resmi menjadi **`selesai`** serta mencatat aktivitas ke tabel `audit_logs`.
+   - **Peran**: RPC atomik satu transaksi PostgreSQL yang mendukung model **satu rangkaian proses (`visit_processes`) dengan banyak pertemuan permanen (`meeting_sequence`)**. Menjamin validasi `auth.uid()`, status `approved`, kepemilikan RM / supervisi Admin, pencegahan bentrok jadwal, idempotensi `request_id`, pembuatan pertemuan berikutnya tanpa menimpa pertemuan sebelumnya, penutupan follow-up aktif secara selektif (hanya milik `process_id` terkait, tanpa menghapus riwayat), pencatatan timestamp operasional (`executed_at`, `completed_at`, `completed_by` tanpa `check_in_at` GPS), `jadwal_history`, dan satu entri `audit_logs`. Frontend tidak melakukan fallback direct `UPDATE` yang dapat melewati validasi bisnis RPC.
+   - **Batas konkurensi**: RPC memeriksa jadwal berstatus `pending` dengan RM, tanggal, dan waktu yang sama. Pemeriksaan lalu insert belum diserialisasi untuk slot yang sama; dua transaksi bersamaan dari pengguna atau perangkat berbeda dapat sama-sama lolos. Pengunci submit frontend hanya mencegah pengiriman berulang dari satu form. Pengeditan jadwal juga memakai pemeriksaan frontend sebelum `UPDATE`, bukan RPC atomik. Untuk jaminan database diperlukan penguncian transaksi pada kedua jalur; tidak ada constraint global yang ditambahkan.
 
 3. **`reschedule_visit`**
    - **File Definisi**: [supabase/migrations/20261028000002_functions_and_rpc.sql](file:///c:/SEMESTER%205%20ALFIQ/Tracking%20Nasabah/Call-Plan/supabase/migrations/20261028000002_functions_and_rpc.sql#L284)
@@ -749,7 +772,7 @@ Aplikasi e-VisitBRI telah **berhasil di-deploy ke Vercel** dan terhubung langsun
   ]
 }
 ```
-> **Penting**: Deklarasi header `Permissions-Policy: geolocation=(self)` wajib disertakan agar browser HP mengizinkan fitur GPS geofencing berjalan lancar pada origin domain HTTPS Vercel.
+> **Penting**: Header `Permissions-Policy: geolocation=(self)` mengizinkan browser menggunakan geolocation untuk menentukan titik awal navigasi rute pada `RouteMapModal`. Izin ini bukan GPS Check-in dan tidak memvalidasi kehadiran atau hasil kunjungan.
 
 ### 10.2 Variabel Lingkungan Produksi (*Environment Variables*)
 Variabel berikut wajib dikonfigurasi pada dashboard **Vercel Project Settings**:
@@ -767,7 +790,11 @@ Variabel berikut wajib dikonfigurasi pada dashboard **Vercel Project Settings**:
 
 Aplikasi e-VisitBRI telah diuji menggunakan pengujian otomatis (*automated unit tests*) bawaan Node.js (`node --test`), linter, dan kompilasi build produksi.
 
-### 11.1 Hasil Pengujian Unit Otomatis (95 Test Cases - 100% Pass)
+### 11.1 Hasil Pengujian Unit Otomatis
+
+Hasil terbaru: **122 passed, 0 failed, 20 suites** (`npm test`). Regression test mencakup integritas nasabah-proses pada edit jadwal, penetapan pemilik Follow Up Admin dari RM proses, pembatasan RM ke proses miliknya, serta kegagalan aman jika RM pemilik tidak diketahui. Utilitas Haversine yang masih diuji bersifat legacy dan bukan bagian dari alur check-in aktif.
+
+> Output terperinci berikut adalah snapshot baseline lama (95 test, 18 suite), bukan hasil eksekusi terbaru.
 
 ```text
 ▶ Admin Mobile Bottom Navigation Logic (10 tests)
@@ -786,7 +813,7 @@ Aplikasi e-VisitBRI telah diuji menggunakan pengujian otomatis (*automated unit 
 ▶ Role & Approval Access Control Matrix (2 Roles: Admin & RM) (6 tests)
   ✔ menolak akses operasional untuk akun berstatus pending meskipun rolenya RM
   ✔ menolak akses operasional untuk akun berstatus rejected
-  ✔ mengizinkan RM yang sudah approved untuk melihat nasabah dan check-in GPS
+  ✔ mengizinkan RM yang sudah approved untuk melihat nasabah dan memperbarui hasil kunjungan
   ✔ melarang RM biasa menghapus data nasabah (hanya Admin yang berwenang)
   ✔ hanya mengizinkan Admin melihat jadwal lintas tim & audit log
   ✔ hanya Admin yang berwenang menyetujui akun baru dan mengubah role pengguna
@@ -848,7 +875,7 @@ Aplikasi e-VisitBRI telah diuji menggunakan pengujian otomatis (*automated unit 
   ✔ RM B (RMSME) melihat Budi Execute: marker biru tua (#00529b) meskipun appointments miliknya kosong karena RLS
   ✔ Ketika status monitoring nasabah berubah menjadi selesai, seluruh pengguna melihat marker hijau (#10b981)
   ✔ Data jadwal dan catatan pribadi Admin tetap terisolasi dan tidak bocor ke RM
-  ✔ Status tidak_ditemui tetap mencatat RM pelaksana jika ada check-in lapangan terverifikasi
+  ✔ Status tidak_ditemui tetap menampilkan RM pemilik jadwal tanpa prasyarat check-in GPS
 ✔ Centralized Customer Visit Monitoring & Cross-Role Consistency (7.51ms)
 
 ▶ Follow-up Reminder & Status Validation (5 tests)
@@ -875,14 +902,14 @@ Aplikasi e-VisitBRI telah diuji menggunakan pengujian otomatis (*automated unit 
   ✔ menyimpan relasi ke jadwal kunjungan asal tanpa duplikasi nasabah
 ✔ Follow-up Visit Linking Integrity (1.31ms)
 
-▶ Haversine GPS Distance & Check-In Validation (6 tests)
+▶ Legacy Haversine Utility (6 tests; not an active visit check-in flow)
   ✔ mengembalikan 0 meter untuk koordinat yang identik
-  ✔ mengizinkan check-in jika RM berada di dalam radius 100 meter (misal ~35 meter)
-  ✔ menolak check-in jika RM berada di luar radius 100 meter (misal ~550 meter)
+  ✔ menghitung jarak secara presisi untuk koordinat berjarak dekat (~35 meter)
+  ✔ menghitung jarak secara presisi untuk koordinat berjarak menengah (~550 meter)
   ✔ mengembalikan null jika salah satu koordinat bernilai null
   ✔ menolak koordinat bernilai NaN atau tidak terdefinisi
   ✔ mengukur jarak secara akurat di ekuator (Pontianak, 0 derajat)
-✔ Haversine GPS Distance & Check-In Validation (4.91ms)
+✔ Legacy Haversine Utility (3.07ms)
 
 ▶ RM Mobile Bottom Navigation Logic (11 tests)
   ✔ memiliki tepat 5 menu dalam urutan yang benar (Beranda, Nasabah, Peta, Jadwal, Profil)
@@ -915,21 +942,21 @@ Aplikasi e-VisitBRI telah diuji menggunakan pengujian otomatis (*automated unit 
 ▶ Weekly visit metrics (3 tests)
   ✔ creates a Monday-to-Sunday range for any date in the week
   ✔ keeps scheduled plans, completed visits, and pending visits as separate counts
-  ✔ counts completed visits by check-in date, while plans follow the current scheduled date
+  ✔ counts completed visits by completedAt (legacy checkInAt fallback), while plans follow the current scheduled date
 ✔ Weekly visit metrics (5.67ms)
 
-TOTAL: 95 Passed, 0 Failed, 18 Suites (Duration: ~2.25s)
+Historical baseline — TOTAL: 95 Passed, 0 Failed, 18 Suites (Duration: ~2.25s)
 ```
 
 ### 11.2 Hasil Static Code Analysis & Production Build
-- **ESLint (`eslint .`)**: **0 error, 0 warning** — menjamin kode JavaScript/JSX bersih dari potensi bug, hook error, atau variabel tidak terpakai.
-- **Production Build (`vite build`)**: **Berhasil 100%** dalam ~2.57 detik — menghasilkan berkas statis siap pakai di direktori `dist/` dengan konfigurasi modul teroptimasi.
+- **ESLint (`npm run lint`)**: **0 error, 0 warning**.
+- **Production Build (`npm run build`)**: **Berhasil**; Vite mengompilasi 2.072 modul. Build memberikan peringatan non-fatal karena chunk JavaScript utama berukuran sekitar 583 kB, di atas batas peringatan 500 kB.
 
 ### 11.3 Penjelasan Metodologi dan Batasan Pengujian
 > **PENTING UNTUK DIKETAHUI**:
 > Seluruh hasil pengujian pada Bab 11 ini merupakan **pengujian unit otomatis (*automated unit tests*)** dan **analisis statis kode** yang dijalankan di lingkungan Node.js.
-> - **Cakupan Pengujian**: Memvalidasi logika bisnis, alur status kunjungan, algoritma Haversine jarak 100 meter, matriks hak akses RBAC, pencegahan injeksi formula CSV, deteksi bentrok jadwal, navigasi mobile RM & Admin, dan *state management* antarmuka.
-> - **Bukan Uji Coba Fisik Lapangan Penuh**: Pengujian otomatis ini **bukan** pengganti pengujian operasional langsung di perangkat smartphone fisik di lapangan. Validasi sensor GPS di bawah kondisi cuaca ekstrem, di dalam gedung ruko bertingkat, atau pada area *blank spot* seluler di Palembang tetap memerlukan verifikasi langsung oleh petugas di masa operasional.
+> - **Cakupan Pengujian**: Memvalidasi logika bisnis dan riwayat pertemuan, matriks hak akses RBAC, pencegahan injeksi formula CSV, deteksi bentrok jadwal, navigasi mobile RM & Admin, dan *state management* antarmuka. Pengujian utilitas Haversine bersifat legacy dan tidak mengaktifkan check-in GPS.
+> - **Batasan Pengujian**: Pengujian otomatis di Node.js bukan pengganti uji operasional pada perangkat fisik. Geolocation untuk navigasi rute perlu diuji terpisah pada browser/perangkat dengan izin lokasi aktif.
 
 ---
 
@@ -937,10 +964,10 @@ TOTAL: 95 Passed, 0 Failed, 18 Suites (Duration: ~2.25s)
 
 Dokumentasi ini secara jujur mengidentifikasi hal-hal yang **belum diimplementasikan** atau **memerlukan pengujian lapangan riil**:
 
-1. **Pengujian Geofencing GPS Lapangan Riil**:
-   - Algoritma Haversine 100m telah teruji 100% pada unit test matematis dan RPC database. Namun, perilaku akurasi sensor hardware GPS pada berbagai tipe smartphone (terutama saat kondisi cuaca mendung, berada di dalam gedung bertingkat, atau jaringan seluler lemah di pelosok Palembang) masih harus diuji langsung di lapangan.
+1. **Geolocation untuk Navigasi Rute**:
+   - GPS Check-in dan geofencing bukan bagian dari alur aplikasi aktif. Penggunaan geolocation yang masih aktif terbatas pada penentuan titik awal navigasi rute; izin browser, ketersediaan sensor, dan fallback lokasi perlu diuji pada perangkat sasaran.
 2. **Status Non-Aktif Fitur Foto Bukti Kunjungan**:
-   - Fitur pengunggahan foto bukti kunjungan **sudah tidak digunakan pada frontend** (berkas service storage dan input foto di UI telah dihilangkan). Kolom `foto_lokasi` dan `foto_kunjungan` pada tabel `jadwal_kunjungans` serta bucket Supabase Storage `visit-evidence` merupakan peninggalan skema awal dan saat ini tidak memiliki pemanggilan aktif (*dormant schema*). Validasi kunjungan difokuskan murni pada keakuratan geofencing GPS (radius ≤ 100 meter) dan catatan hasil pertemuan.
+   - Fitur pengunggahan foto bukti kunjungan **sudah tidak digunakan pada frontend** (berkas service storage dan input foto di UI telah dihilangkan). Kolom `foto_lokasi` dan `foto_kunjungan` pada tabel `jadwal_kunjungans` serta bucket Supabase Storage `visit-evidence` merupakan peninggalan skema awal dan saat ini tidak memiliki pemanggilan aktif (*dormant schema*). Pencatatan hasil kunjungan menggunakan status, catatan, dan timestamp proses.
 3. **Notifikasi Native Perangkat**:
    - Saat ini pengingat jatuh tempo follow-up berupa badge in-app dan modal peringatan di dalam aplikasi web. Belum ada pengiriman Web Push Notification sistem operasi atau integrasi WhatsApp API.
 4. **Enkripsi Nomor Rekening**:
@@ -971,8 +998,8 @@ Bagian ini dirancang khusus untuk mempermudah penyusunan dokumen formal **Lapora
   - F04: Pengguna dapat mengelola data profil nasabah (tambah, lihat, ubah, dan nonaktifkan/soft-delete).
   - F05: Sistem dapat memetakan lokasi sebaran nasabah pada antarmuka peta digital OpenStreetMap.
   - F06: RM dapat menyusun rencana jadwal kunjungan mingguan dengan validasi pencegahan jadwal bentrok.
-  - F07: RM dapat melakukan check-in kunjungan di lokasi nasabah dengan validasi geofencing GPS maksimal 100 meter untuk mengirim kunjungan ke tahap administrasi (`execute`).
-  - F08: Admin dapat menyelesaikan verifikasi berkas administrasi kunjungan (`selesai`).
+  - F07: RM dapat mencatat hasil kunjungan langsung di lapangan (Execute, Follow Up, Reschedule, Selesai, Tidak Ditemui, Batal).
+  - F08: RM dan Admin dapat menetapkan status Selesai untuk kunjungan yang seluruh proses kebutuhan nasabahnya telah tuntas.
   - F09: RM dan Admin dapat mencatat serta memperbarui status tindak lanjut (*follow-up*) hasil pertemuan nasabah.
   - F10: Admin dapat memantau ringkasan KPI kinerja kunjungan seluruh RM melalui dashboard analitik.
   - F11: Pengguna dapat mengunduh laporan rekapitulasi aktivitas dalam format CSV yang aman dari injeksi formula atau mencetaknya ke format PDF.
@@ -985,12 +1012,12 @@ Bagian ini dirancang khusus untuk mempermudah penyusunan dokumen formal **Lapora
 
 #### 3. Perancangan Sistem (*System Design*)
 - Sertakan diagram use case dengan 2 aktor utama: **Admin** dan **Relationship Manager (RM)**.
-- Sertakan Activity Diagram untuk alur: (a) Registrasi & Approval Akun, (b) Pembuatan Jadwal & Deteksi Bentrok, (c) Check-in Kunjungan Berbasis GPS Geofencing ke Tahap Administrasi (`execute`), (d) Penyelesaian Administrasi oleh Admin (`selesai`).
-- Sertakan Sequence Diagram proses RPC `submit_visit_for_administration` dan `complete_visit_administration` (merujuk pada Bagian 6.4 dokumen ini).
+- Sertakan Activity Diagram untuk alur: (a) Registrasi & Approval Akun, (b) Pembuatan Jadwal & Deteksi Bentrok, (c) Pencatatan Hasil Kunjungan Lapangan oleh RM (`execute`, `selesai`, `follow up`, `reschedule`), (d) Penetapan Status Kunjungan Tuntas (`selesai`) oleh RM / Admin.
+- Sertakan Sequence Diagram proses aktif `record_visit_meeting_outcome` dan `create_visit_schedule` (merujuk pada Bagian 6.4 dokumen ini). Check-in GPS hanya boleh dijelaskan sebagai fungsi legacy, bukan prasyarat operasional.
 
 #### 4. Perancangan Basis Data (*Database Design*)
 - Tampilkan skema konseptual dan fisikal database (merujuk pada tabel-tabel di Bagian 8.1 dokumen ini).
-- Jelaskan fungsi atribut penting seperti `deleted_at` untuk soft delete dan `check_in_latitude/longitude` untuk bukti audit.
+- Jelaskan fungsi atribut penting seperti `deleted_at` untuk soft delete dan tandai `check_in_latitude/longitude` sebagai kolom legacy yang bukan bukti wajib pada alur aktif.
 - Jelaskan implementasi integritas data: foreign keys, check constraints status, dan index spasial/tanggal.
 
 #### 5. Perancangan Antarmuka (*UI/UX Mockup Design*)
@@ -1012,10 +1039,11 @@ Bagian ini dirancang khusus untuk mempermudah penyusunan dokumen formal **Lapora
 - **Modul Pemetaan Sebaran Nasabah**:
   - Tampilan peta interaktif Leaflet/OpenStreetMap dengan marker berkode warna sesuai status kunjungan/kategori pinjaman.
   - Fitur kolapsibel filter peta pada layar smartphone.
-- **Modul Perencanaan Jadwal & Check-in GPS**:
+- **Modul Perencanaan Jadwal & Hasil Pertemuan**:
   - Implementasi kalender jadwal kunjungan.
-  - Form modal check-in yang memanfaatkan API `navigator.geolocation` browser yang diverifikasi oleh RPC PostgreSQL `submit_visit_for_administration`.
-  - Tahap penyelesaian administrasi oleh Admin via `complete_visit_administration`.
+  - Pencatatan hasil pertemuan dan status proses menggunakan RPC `record_visit_meeting_outcome`; GPS Check-in tidak menjadi prasyarat.
+  - Geolocation browser pada peta digunakan untuk navigasi rute, bukan verifikasi kunjungan.
+  - Tahap penyelesaian status kunjungan (`selesai`) oleh RM ketika proses tuntas, serta supervisi oleh Admin.
 - **Modul Manajemen Tindak Lanjut (*Follow-up*)**:
   - Tampilan pemfilteran tab: Jatuh Tempo, Hari Ini, Mendatang, dan Selesai.
 - **Modul Pengawasan Admin & Audit Log**:
@@ -1027,7 +1055,7 @@ Bagian ini dirancang khusus untuk mempermudah penyusunan dokumen formal **Lapora
 
 #### 3. Hasil Pengujian Sistem (*Testing Results*)
 - Sajikan metodologi pengujian:
-  - **Automated Unit Testing**: 95 kasus uji menggunakan framework uji Node.js bawaan dengan tingkat kelulusan 100% (sertakan tabel matriks pengujian dari Bagian 11.1).
+  - **Automated Unit Testing**: 130 kasus uji menggunakan framework uji Node.js bawaan pada 22 test suites dengan tingkat kelulusan 100% (sertakan tabel matriks pengujian dari Bagian 11.1).
   - **Static Code Analysis**: Pengujian kode menggunakan ESLint (0 error, 0 warning).
   - **Production Build Testing**: Pengujian kompilasi bundel aset Vite tanpa kegagalan sintaks.
 - **Analisis Keamanan**:
@@ -1038,7 +1066,7 @@ Bagian ini dirancang khusus untuk mempermudah penyusunan dokumen formal **Lapora
 #### 4. Pembahasan Hasil (*Discussion*)
 - Bandingkan kondisi sebelum dan sesudah implementasi e-VisitBRI di KCP Iskandar Palembang.
 - Buktikan bahwa batasan jarak 100 meter secara efektif mengeliminasi potensi kunjungan fiktif.
-- Jelaskan bagaimana pemisahan tahap lapangan (`execute`) dan administrasi kantor (`selesai`) memperjelas akuntabilitas antara RM dan Admin.
+- Jelaskan bagaimana wewenang RM dalam menetapkan status Selesai secara mandiri mempercepat siklus kerja tanpa mengorbankan pengawasan dan akuntabilitas audit log.
 - Jelaskan bagaimana deteksi bentrok jadwal meningkatkan efisiensi alokasi waktu kerja Relationship Manager.
 
 #### 5. Keterbatasan dan Saran Pengembangan
@@ -1085,7 +1113,7 @@ Bagian ini dirancang khusus untuk mempermudah penyusunan dokumen formal **Lapora
 
 5. **Eksekusi Pengujian dan Validasi Kualitas Kode**:
    ```bash
-   # Menjalankan 95 unit test otomatis
+   # Menjalankan 125 unit test otomatis
    npm test
 
    # Menjalankan linter kode

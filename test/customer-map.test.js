@@ -316,7 +316,7 @@ describe('Centralized Customer Visit Monitoring & Cross-Role Consistency (Admin,
     assert.equal(containsAdminSecret, false)
   })
 
-  test('Status tidak_ditemui tetap mencatat RM pelaksana jika ada check-in lapangan terverifikasi', () => {
+  test('Status tidak_ditemui menampilkan RM pemilik jadwal tanpa prasyarat check-in GPS', () => {
     const customerUnmet = {
       id: '5',
       name: 'Haji Mansur',

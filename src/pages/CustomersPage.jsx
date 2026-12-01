@@ -29,6 +29,7 @@ function CustomersPage({
   customers = [],
   appointments = [],
   followUps = [],
+  processes = [],
   onSaveCustomer,
   onDeleteCustomer,
   onSaveFollowUp,
@@ -221,7 +222,7 @@ function CustomersPage({
                 <th className="px-4 py-2.5">PIC</th>
                 <th className="px-4 py-2.5">No. Rekening</th>
                 <th className="px-4 py-2.5">Telepon</th>
-                <th className="px-4 py-2.5">Status Pinjaman</th>
+                <th className="px-4 py-2.5">Status & Kunjungan</th>
                 <th className="px-4 py-2.5">Alamat</th>
                 <th className="px-5 py-2.5 text-right">Aksi</th>
               </tr>
@@ -254,7 +255,12 @@ function CustomersPage({
                       </a>
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge status={customer.loanStatus} />
+                      <div className="flex flex-col items-start gap-1">
+                        <StatusBadge status={customer.loanStatus} />
+                        {customer.latestVisitStatus && customer.latestVisitStatus !== 'Belum Ada Jadwal' && (
+                          <StatusBadge status={customer.latestVisitStatus} />
+                        )}
+                      </div>
                     </td>
                     <td className="max-w-xs truncate px-4 py-3 text-slate-500">
                       {customer.address || '-'}
@@ -342,7 +348,12 @@ function CustomersPage({
                       </p>
                     </div>
                   </div>
-                  <StatusBadge status={customer.loanStatus} />
+                  <div className="flex flex-col items-end gap-1">
+                    <StatusBadge status={customer.loanStatus} />
+                    {customer.latestVisitStatus && customer.latestVisitStatus !== 'Belum Ada Jadwal' && (
+                      <StatusBadge status={customer.latestVisitStatus} />
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-2.5 space-y-1 text-xs text-slate-600">
@@ -556,6 +567,7 @@ function CustomersPage({
           customer={timelineCustomer}
           appointments={appointments}
           followUps={followUps}
+          processes={processes}
           onClose={() => setTimelineCustomer(null)}
           onNewFollowUp={(cust) => setFollowUpCustomer(cust)}
           onNewAppointment={() => onNavigate?.('schedule')}
@@ -565,11 +577,13 @@ function CustomersPage({
       {followUpCustomer && (
         <FollowUpFormModal
           customers={customers}
+          processes={processes}
+          appointments={appointments}
           preselectedCustomer={followUpCustomer}
           onClose={() => setFollowUpCustomer(null)}
           onSubmit={async (data) => {
             await onSaveFollowUp(data)
-            onNotify?.('Agenda follow-up berhasil dijadwalkan.')
+            onNotify?.('Agenda follow-up dan jadwal pertemuan berhasil dijadwalkan.')
           }}
         />
       )}
