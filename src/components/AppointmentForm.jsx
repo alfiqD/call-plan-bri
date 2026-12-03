@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react'
 import Modal from './Modal'
+import FormAlert from './FormAlert'
+import ModalFormFooter from './ModalFormFooter'
 import { runWithSavingGuard } from './appointmentSaveGuard'
 
 const initialValue = {
@@ -54,56 +56,59 @@ function AppointmentForm({ customers, appointment, date, onClose, onSubmit }) {
       title={appointment ? 'Edit Jadwal Kunjungan' : 'Buat Jadwal Kunjungan'}
       description="Rencanakan tanggal, waktu, dan tujuan kunjungan nasabah."
       onClose={onClose}
+      closeDisabled={isSaving}
     >
       <form onSubmit={submit} className="space-y-4">
-        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700" role="alert">{error}</p>}
-        <label className="form-label">
-          Pilih Nasabah
-          <select name="customerId" value={form.customerId} onChange={update} required className="form-control">
-            <option value="">Pilih nasabah tujuan</option>
-            {customers.map((customer) => (
-              <option key={customer.id} value={customer.id}>
-                {customer.name}{customer.picName ? ` · PIC: ${customer.picName}` : ''} · {customer.phone}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <FormAlert message={error} />
+        <fieldset disabled={isSaving} className="space-y-4">
           <label className="form-label">
-            Tanggal Kunjungan
-            <input type="date" name="date" value={form.date} onChange={update} required className="form-control" />
-          </label>
-          <label className="form-label">
-            Waktu Kunjungan
-            <input type="time" name="time" value={form.time} onChange={update} required className="form-control" />
-          </label>
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <label className="form-label">
-            Tujuan Kunjungan
-            <select name="purpose" value={form.purpose} onChange={update} className="form-control">
-              <option>Penagihan</option>
-              <option>Penawaran Top-Up</option>
-              <option>Survei Jaminan</option>
-              <option>Kunjungan Prospek</option>
-              <option>Follow-up</option>
-              <option>Lainnya</option>
+            <span>Pilih Nasabah <span className="text-rose-500">*</span></span>
+            <select name="customerId" value={form.customerId} onChange={update} required className="form-control !min-h-[42px]">
+              <option value="">Pilih nasabah tujuan</option>
+              {customers.map((customer) => (
+                <option key={customer.id} value={customer.id}>
+                  {customer.name}{customer.picName ? ` · PIC: ${customer.picName}` : ''} · {customer.phone}
+                </option>
+              ))}
             </select>
           </label>
-          <label className="form-label">
-            Prioritas Rute
-            <select name="priority" value={form.priority} onChange={update} className="form-control">
-              <option>Normal</option>
-              <option>Tinggi</option>
-            </select>
-          </label>
-        </div>
-        <div className="flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-4 sm:flex-row">
-          <button type="button" onClick={onClose} className="button-secondary !min-h-[44px] w-full sm:w-auto">Batal</button>
-          <button type="submit" disabled={isSaving} className="button-orange !min-h-[44px] w-full sm:w-auto">
-            {isSaving ? 'Menyimpan...' : appointment ? 'Simpan Perubahan' : 'Simpan Jadwal'}
-          </button>
-        </div>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <label className="form-label">
+              <span>Tanggal Kunjungan <span className="text-rose-500">*</span></span>
+              <input type="date" name="date" value={form.date} onChange={update} required className="form-control !min-h-[42px]" />
+            </label>
+            <label className="form-label">
+              <span>Waktu Kunjungan <span className="text-rose-500">*</span></span>
+              <input type="time" name="time" value={form.time} onChange={update} required className="form-control !min-h-[42px]" />
+            </label>
+          </div>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <label className="form-label">
+              Tujuan Kunjungan
+              <select name="purpose" value={form.purpose} onChange={update} className="form-control !min-h-[42px]">
+                <option>Penagihan</option>
+                <option>Penawaran Top-Up</option>
+                <option>Survei Jaminan</option>
+                <option>Kunjungan Prospek</option>
+                <option>Follow-up</option>
+                <option>Lainnya</option>
+              </select>
+            </label>
+            <label className="form-label">
+              Prioritas Rute
+              <select name="priority" value={form.priority} onChange={update} className="form-control !min-h-[42px]">
+                <option>Normal</option>
+                <option>Tinggi</option>
+              </select>
+            </label>
+          </div>
+        </fieldset>
+        <ModalFormFooter
+          onCancel={onClose}
+          loading={isSaving}
+          submitVariant={appointment ? 'primary' : 'orange'}
+          submitLabel={appointment ? 'Simpan Perubahan' : 'Simpan Jadwal'}
+        />
       </form>
     </Modal>
   )

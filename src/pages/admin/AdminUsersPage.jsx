@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import Modal from '../../components/Modal'
+import ConfirmDialog from '../../components/ConfirmDialog'
 import { supabase } from '../../services/supabase'
 import { useAuth } from '../../context/useAuth'
 import { AUDIT_ACTIONS, ENTITY_TYPES, recordAuditEvent } from '../../services/auditLog'
@@ -126,6 +127,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
   const [detailUser, setDetailUser] = useState(null)
   const [rejectTarget, setRejectTarget] = useState(null)
   const [rejectionReason, setRejectionReason] = useState('')
+  const [confirmAction, setConfirmAction] = useState(null)
 
   const fetchUsers = useCallback(async () => {
     if (!supabase) return
@@ -165,7 +167,10 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
 
   const handleUpdateStatus = async (userId, targetRole, targetStatus, reason = '') => {
     if (!isUserAdmin) {
-      alert('Hanya Administrator yang berwenang mengubah status persetujuan akun.')
+      onNotify?.({
+        type: 'error',
+        message: 'Hanya Administrator yang berwenang mengubah status persetujuan akun.',
+      })
       return
     }
     setUpdatingId(userId)
@@ -229,10 +234,87 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
       onNotify?.(`Pengguna berhasil diperbarui (${targetRole.toUpperCase()} · ${targetStatus})`)
     } catch (err) {
       console.error('Gagal memperbarui pengguna:', err)
-      alert(err.message || 'Gagal mengubah status pengguna.')
+      onNotify?.({
+        type: 'error',
+        message: err.message || 'Gagal mengubah status pengguna.',
+      })
     } finally {
       setUpdatingId(null)
     }
+  }
+
+  const requestUserAction = (userItem, targetRole, targetStatus) => {
+    const displayName = userItem.nama || userItem.email
+    if (targetStatus === 'rejected') {
+      setConfirmAction({
+        user: userItem,
+        targetRole,
+        targetStatus,
+        variant: 'danger',
+        title: 'Nonaktifkan Akun Pengguna',
+        description: 'Pengguna tidak akan dapat mengakses aplikasi sampai disetujui kembali.',
+        message: `Nonaktifkan / tolak akun ${displayName}?`,
+        detail: `${userItem.email} · Peran saat ini: ${(userItem.role || 'rm').toUpperCase()}`,
+        confirmLabel: 'Ya, Nonaktifkan',
+        confirmIcon: UserX,
+      })
+      return
+    }
+
+    if (userItem.status === 'rejected' && targetStatus === 'approved') {
+      setConfirmAction({
+        user: userItem,
+        targetRole,
+        targetStatus,
+        variant: 'primary',
+        title: 'Setujui Ulang Akun',
+        description: 'Akses operasional pengguna akan diaktifkan kembali.',
+        message: `Setujui ulang akun ${displayName}?`,
+        detail: `${userItem.email} · Peran: ${(targetRole || 'rm').toUpperCase()}`,
+        confirmLabel: 'Ya, Setujui Ulang',
+        confirmIcon: UserCheck,
+      })
+      return
+    }
+
+    if (targetRole === 'admin') {
+      setConfirmAction({
+        user: userItem,
+        targetRole,
+        targetStatus,
+        variant: 'primary',
+        title: 'Ubah Peran ke Administrator',
+        description: 'Administrator memiliki akses penuh ke manajemen pengguna dan seluruh data cabang.',
+        message: `Angkat ${displayName} menjadi Administrator?`,
+        detail: `${userItem.email}`,
+        confirmLabel: 'Ya, Jadikan Admin',
+        confirmIcon: UserCheck,
+      })
+      return
+    }
+
+    setConfirmAction({
+      user: userItem,
+      targetRole,
+      targetStatus,
+      variant: 'primary',
+      title: 'Ubah Peran ke RM',
+      description: 'Pengguna akan menggunakan hak akses Relationship Manager.',
+      message: `Ubah peran ${displayName} menjadi RM?`,
+      detail: `${userItem.email}`,
+      confirmLabel: 'Ya, Ubah ke RM',
+      confirmIcon: UserCheck,
+    })
+  }
+
+  const executeConfirmAction = async () => {
+    if (!confirmAction) return
+    await handleUpdateStatus(
+      confirmAction.user.id,
+      confirmAction.targetRole,
+      confirmAction.targetStatus
+    )
+    setConfirmAction(null)
   }
 
   const openRejectModal = (targetUser) => {
@@ -481,11 +563,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                               <button
                                 type="button"
                                 disabled={isBusy}
-                                onClick={() => {
-                                  if (window.confirm(`Angkat ${u.nama || u.email} menjadi Admin?`)) {
-                                    handleUpdateStatus(u.id, 'admin', 'approved')
-                                  }
-                                }}
+                                onClick={() => requestUserAction(u, 'admin', 'approved')}
                                 className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:opacity-50"
                               >
                                 Jadikan Admin
@@ -494,11 +572,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                               <button
                                 type="button"
                                 disabled={isBusy}
-                                onClick={() => {
-                                  if (window.confirm(`Ubah peran ${u.nama || u.email} menjadi RM?`)) {
-                                    handleUpdateStatus(u.id, 'rm', 'approved')
-                                  }
-                                }}
+                                onClick={() => requestUserAction(u, 'rm', 'approved')}
                                 className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:opacity-50"
                               >
                                 Ubah ke RM
@@ -507,11 +581,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => {
-                                if (window.confirm(`Nonaktifkan / tolak akun ${u.nama || u.email}?`)) {
-                                  handleUpdateStatus(u.id, u.role, 'rejected')
-                                }
-                              }}
+                              onClick={() => requestUserAction(u, u.role, 'rejected')}
                               title="Tolak / Nonaktifkan"
                               className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                               aria-label="Tolak akun"
@@ -526,11 +596,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => {
-                              if (window.confirm(`Setujui ulang akun ${u.nama || u.email}?`)) {
-                                handleUpdateStatus(u.id, u.role || 'rm', 'approved')
-                              }
-                            }}
+                            onClick={() => requestUserAction(u, u.role || 'rm', 'approved')}
                             className="inline-flex items-center gap-1 rounded-md bg-[#00529b] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#00447f] disabled:opacity-50"
                           >
                             <Check size={13} /> Setujui Ulang
@@ -634,11 +700,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => {
-                            if (window.confirm(`Angkat ${u.nama || u.email} menjadi Admin?`)) {
-                              handleUpdateStatus(u.id, 'admin', 'approved')
-                            }
-                          }}
+                          onClick={() => requestUserAction(u, 'admin', 'approved')}
                           className="inline-flex min-h-[38px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:opacity-50"
                         >
                           Jadikan Admin
@@ -647,11 +709,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => {
-                            if (window.confirm(`Ubah peran ${u.nama || u.email} menjadi RM?`)) {
-                              handleUpdateStatus(u.id, 'rm', 'approved')
-                            }
-                          }}
+                          onClick={() => requestUserAction(u, 'rm', 'approved')}
                           className="inline-flex min-h-[38px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:opacity-50"
                         >
                           Ubah ke RM
@@ -660,11 +718,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => {
-                          if (window.confirm(`Tolak / nonaktifkan akun ${u.nama || u.email}?`)) {
-                            handleUpdateStatus(u.id, u.role, 'rejected')
-                          }
-                        }}
+                        onClick={() => requestUserAction(u, u.role, 'rejected')}
                         className="flex size-9.5 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                         aria-label="Tolak akun"
                       >
@@ -678,11 +732,7 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => {
-                        if (window.confirm(`Setujui ulang akun ${u.nama || u.email}?`)) {
-                          handleUpdateStatus(u.id, u.role || 'rm', 'approved')
-                        }
-                      }}
+                      onClick={() => requestUserAction(u, u.role || 'rm', 'approved')}
                       className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#00529b] px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#00447f] disabled:opacity-50"
                     >
                       <Check size={13} /> Setujui Ulang
@@ -821,24 +871,47 @@ function AdminUsersPage({ onNotify, isAdmin, onNavigate }) {
               />
             </label>
 
-            <div className="flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-3 sm:flex-row">
+            <div className="flex flex-col-reverse justify-end gap-2.5 border-t border-slate-100 pt-3.5 sm:flex-row">
               <button
                 type="button"
                 onClick={() => setRejectTarget(null)}
-                className="button-secondary !min-h-[40px]"
+                disabled={updatingId === rejectTarget.id}
+                className="button-secondary !min-h-[42px] w-full sm:w-auto"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={updatingId === rejectTarget.id}
-                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+                className="button-danger-solid !min-h-[42px] w-full sm:w-auto disabled:opacity-50"
               >
-                <X size={14} /> Konfirmasi Penolakan
+                <X size={15} /> Konfirmasi Penolakan
               </button>
             </div>
           </form>
         </Modal>
+      )}
+
+      {confirmAction && (
+        <ConfirmDialog
+          isOpen={Boolean(confirmAction)}
+          title={confirmAction.title}
+          description={confirmAction.description}
+          message={confirmAction.message}
+          detail={confirmAction.detail}
+          variant={confirmAction.variant}
+          confirmLabel={confirmAction.confirmLabel}
+          cancelLabel="Batal"
+          confirmIcon={confirmAction.confirmIcon}
+          loading={updatingId === confirmAction.user.id}
+          loadingLabel="Memproses..."
+          onConfirm={executeConfirmAction}
+          onClose={() => {
+            if (updatingId !== confirmAction.user.id) {
+              setConfirmAction(null)
+            }
+          }}
+        />
       )}
     </div>
   )

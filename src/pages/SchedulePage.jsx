@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import AppointmentForm from '../components/AppointmentForm'
+import ConfirmDialog from '../components/ConfirmDialog'
 import StatusBadge from '../components/StatusBadge'
 import VisitUpdateModal from '../components/VisitUpdateModal'
 import { formatDate, getAppointmentDateTime, getCustomer, localDateKey } from '../data/workspace'
@@ -35,6 +36,9 @@ function SchedulePage({
   const [selectedDate, setSelectedDate] = useState(today)
   const [statusFilter, setStatusFilter] = useState('Semua status')
   const [modal, setModal] = useState(null)
+  const [appointmentToDelete, setAppointmentToDelete] = useState(null)
+  const [isDeletingAppointment, setIsDeletingAppointment] = useState(false)
+  const [deleteAppointmentError, setDeleteAppointmentError] = useState('')
   const [actionError, setActionError] = useState('')
 
   const monthKey = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`
@@ -90,14 +94,26 @@ function SchedulePage({
     )
   }
 
-  const deleteAppointment = async (appointment) => {
-    if (!window.confirm('Hapus jadwal kunjungan ini?')) return
+  const requestDeleteAppointment = (appointment) => {
+    setDeleteAppointmentError('')
+    setAppointmentToDelete(appointment)
+  }
+
+  const confirmDeleteAppointment = async () => {
+    if (!appointmentToDelete) return
     setActionError('')
+    setDeleteAppointmentError('')
+    setIsDeletingAppointment(true)
     try {
-      await onDeleteAppointment(appointment.id)
+      await onDeleteAppointment(appointmentToDelete.id)
+      setAppointmentToDelete(null)
       onNotify('Jadwal kunjungan telah dihapus.')
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Jadwal gagal dihapus.')
+      const msg = error instanceof Error ? error.message : 'Jadwal gagal dihapus.'
+      setDeleteAppointmentError(msg)
+      setActionError(msg)
+    } finally {
+      setIsDeletingAppointment(false)
     }
   }
 
@@ -124,7 +140,7 @@ function SchedulePage({
         <button
           type="button"
           onClick={() => setModal({ type: 'appointment' })}
-          className="inline-flex min-h-[40px] items-center gap-1.5 self-start rounded-lg bg-[#00529b] px-3.5 py-2 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#00447f] active:translate-y-px sm:self-auto"
+          className="button-orange !min-h-[40px] self-start px-3.5 text-xs sm:self-auto"
         >
           <Plus size={15} /> Buat Jadwal
         </button>
@@ -306,9 +322,9 @@ function SchedulePage({
                   <button
                     type="button"
                     onClick={() => setModal({ type: 'appointment', date: selectedDate })}
-                    className="inline-flex items-center gap-1 self-start rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] sm:self-auto"
+                    className="button-orange !min-h-[34px] self-start px-3 text-[11.5px] sm:self-auto"
                   >
-                    <Plus size={13} /> Tambah Agenda
+                    <Plus size={14} /> Tambah Agenda
                   </button>
                 </div>
 
@@ -324,7 +340,7 @@ function SchedulePage({
                           onMap={() => showCustomerMap(customer)}
                           onEdit={() => setModal({ type: 'appointment', appointment })}
                           onVisit={() => setModal({ type: 'visit', appointment })}
-                          onDelete={() => deleteAppointment(appointment)}
+                          onDelete={() => requestDeleteAppointment(appointment)}
                         />
                       )
                     })
@@ -362,7 +378,7 @@ function SchedulePage({
                       onMap={() => showCustomerMap(customer)}
                       onEdit={() => setModal({ type: 'appointment', appointment })}
                       onVisit={() => setModal({ type: 'visit', appointment })}
-                      onDelete={() => deleteAppointment(appointment)}
+                      onDelete={() => requestDeleteAppointment(appointment)}
                     />
                   )
                 })
@@ -464,6 +480,29 @@ function SchedulePage({
         <Suspense fallback={<div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 text-xs text-white">Memuat peta...</div>}>
           <RouteMapModal customer={modal.customer} onClose={() => setModal(null)} />
         </Suspense>
+      )}
+      {appointmentToDelete && (
+        <ConfirmDialog
+          isOpen={Boolean(appointmentToDelete)}
+          title="Hapus Jadwal Kunjungan"
+          description="Jadwal kunjungan yang dihapus tidak dapat dikembalikan."
+          message={`Hapus jadwal kunjungan untuk ${getCustomer(customers, appointmentToDelete.customerId)?.name || 'nasabah ini'}?`}
+          detail={`${formatDate(appointmentToDelete.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} pukul ${appointmentToDelete.time} · ${appointmentToDelete.purpose}`}
+          variant="danger"
+          confirmLabel="Ya, Hapus Jadwal"
+          cancelLabel="Batal"
+          confirmIcon={Trash2}
+          loading={isDeletingAppointment}
+          loadingLabel="Menghapus..."
+          error={deleteAppointmentError}
+          onConfirm={confirmDeleteAppointment}
+          onClose={() => {
+            if (!isDeletingAppointment) {
+              setAppointmentToDelete(null)
+              setDeleteAppointmentError('')
+            }
+          }}
+        />
       )}
     </div>
   )

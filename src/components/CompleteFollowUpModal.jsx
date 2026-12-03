@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { CheckCircle2, LoaderCircle } from 'lucide-react'
+import { CheckCircle2 } from 'lucide-react'
 import Modal from './Modal'
+import FormAlert from './FormAlert'
+import ModalFormFooter from './ModalFormFooter'
 
 function CompleteFollowUpModal({ followUp, customer, linkedAppointment = null, onClose, onSubmit }) {
   const [resultNotes, setResultNotes] = useState('')
@@ -30,13 +32,10 @@ function CompleteFollowUpModal({ followUp, customer, linkedAppointment = null, o
       title="Selesaikan Tindak Lanjut"
       description="Konfirmasi penyelesaian tindak lanjut nasabah."
       onClose={onClose}
+      closeDisabled={isSubmitting}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        {error && (
-          <p className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700" role="alert">
-            {error}
-          </p>
-        )}
+        <FormAlert message={error} />
 
         <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs">
           <p className="font-bold text-slate-900">{customer?.name || followUp.customerName || 'Nasabah'}</p>
@@ -78,31 +77,13 @@ function CompleteFollowUpModal({ followUp, customer, linkedAppointment = null, o
           </label>
         )}
 
-        <div className="sticky bottom-0 -mx-3.5 -mb-3.5 flex flex-col-reverse justify-end gap-2 border-t border-slate-100 bg-white px-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:mx-0 sm:mb-0 sm:flex-row sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSubmitting}
-            className="button-secondary !min-h-[44px] w-full sm:w-auto"
-          >
-            Batal
-          </button>
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="button-orange !min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5"
-          >
-            {isSubmitting ? (
-              <>
-                <LoaderCircle size={15} className="animate-spin" /> Menyimpan...
-              </>
-            ) : (
-              <>
-                <CheckCircle2 size={15} /> Selesaikan Follow-up
-              </>
-            )}
-          </button>
-        </div>
+        <ModalFormFooter
+          onCancel={onClose}
+          loading={isSubmitting}
+          submitVariant="primary"
+          submitLabel="Selesaikan Follow-up"
+          submitIcon={CheckCircle2}
+        />
       </form>
     </Modal>
   )

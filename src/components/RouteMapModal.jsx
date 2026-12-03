@@ -103,7 +103,7 @@ function RouteMapModal({ customer, onClose }) {
         {route && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">Rute berkendara {formatDistance(route.distance)} · {formatDuration(route.duration)}</p>}
         {error && <p className="text-xs text-rose-600" role="alert">{error}</p>}
         <p className="text-[11px] leading-4 text-slate-500">Estimasi rute berkendara dihitung berdasarkan posisi perangkat saat ini.</p>
-        <div className="sticky bottom-0 -mx-3.5 -mb-3.5 flex flex-col gap-2 border-t border-slate-100 bg-white px-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:mx-0 sm:mb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4">
+        <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-col gap-2 border-t border-slate-100 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:mx-0 sm:mb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4">
           <div className="flex flex-wrap gap-1.5 sm:gap-2">
             <a
               href={mapLinks.openStreetMap}

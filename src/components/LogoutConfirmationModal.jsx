@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { AlertCircle, LoaderCircle, LogOut, Shield, User } from 'lucide-react'
-import Modal from './Modal'
+import { LogOut, Shield, User } from 'lucide-react'
+import ConfirmDialog from './ConfirmDialog'
 
 export function LogoutConfirmationModal({ isOpen, onClose, onConfirm, user, profile, role }) {
   const [loading, setLoading] = useState(false)
@@ -10,7 +10,11 @@ export function LogoutConfirmationModal({ isOpen, onClose, onConfirm, user, prof
   const displayName = profile?.nama || user?.user_metadata?.full_name || 'Petugas RM'
   const displayEmail = profile?.email || user?.email || 'pegawai@bri.co.id'
   const isAdmin = role === 'admin'
-  const roleLabel = isAdmin ? 'Administrator' : 'Relationship Manager'
+  const roleLabel = isAdmin
+    ? 'Administrator'
+    : profile?.jenis_rm
+      ? `Relationship Manager · ${profile.jenis_rm}`
+      : 'Relationship Manager'
   const initials = displayName
     .split(' ')
     .filter(Boolean)
@@ -29,66 +33,42 @@ export function LogoutConfirmationModal({ isOpen, onClose, onConfirm, user, prof
   }
 
   return (
-    <Modal
-      title="Konfirmasi Keluar"
+    <ConfirmDialog
+      isOpen={isOpen}
+      title="Keluar dari e-VisitBRI?"
       description="Sesi kerja Anda saat ini akan diakhiri."
+      variant="primary"
+      confirmLabel="Keluar"
+      cancelLabel="Batal"
+      confirmIcon={LogOut}
+      loading={loading}
+      loadingLabel="Mengeluarkan..."
+      onConfirm={handleConfirm}
       onClose={onClose}
     >
-      <div className="space-y-4">
-        {/* User preview */}
-        <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#eaf3fb] text-xs font-bold text-[#00529b]">
-            {initials}
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-bold text-slate-900">{displayName}</p>
-            <p className="truncate text-[11px] text-slate-500">{displayEmail}</p>
-            <div className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-600">
-              {isAdmin ? <Shield size={11} className="text-amber-600" /> : <User size={11} className="text-blue-600" />}
-              <span>{roleLabel}</span>
-            </div>
-          </div>
+      {/* Active User Summary */}
+      <div className="flex items-center gap-3 rounded-xl border border-slate-200/90 bg-slate-50/80 p-3.5">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-[#00529b]/15 bg-[#eaf3fb] text-xs font-bold text-[#00529b]">
+          {initials}
         </div>
-
-        {/* Warning info */}
-        <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          <AlertCircle size={15} className="mt-0.5 shrink-0 text-amber-600" />
-          <p className="text-[11px] leading-relaxed">
-            Pastikan seluruh data kunjungan dan tindak lanjut nasabah telah disimpan sebelum keluar.
-          </p>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-3 sm:flex-row">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={loading}
-            className="button-secondary !min-h-[44px] w-full sm:w-auto"
-          >
-            Batal
-          </button>
-          <button
-            type="button"
-            onClick={handleConfirm}
-            disabled={loading}
-            className="button-danger !min-h-[44px] w-full sm:w-auto"
-          >
-            {loading ? (
-              <>
-                <LoaderCircle size={14} className="animate-spin" />
-                <span>Mengeluarkan...</span>
-              </>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-semibold text-slate-900">{displayName}</p>
+          <p className="truncate font-mono text-[11px] text-slate-500">{displayEmail}</p>
+          <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-slate-600">
+            {isAdmin ? (
+              <Shield size={12} className="text-[#f37021]" />
             ) : (
-              <>
-                <LogOut size={14} />
-                <span>Ya, Keluar</span>
-              </>
+              <User size={12} className="text-[#00529b]" />
             )}
-          </button>
+            <span>{roleLabel}</span>
+          </div>
         </div>
       </div>
-    </Modal>
+
+      <p className="text-xs leading-relaxed text-slate-500">
+        Pastikan seluruh pembaruan jadwal kunjungan dan tindak lanjut telah tersimpan sebelum keluar.
+      </p>
+    </ConfirmDialog>
   )
 }
 

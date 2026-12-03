@@ -14,6 +14,8 @@ import {
 } from 'lucide-react'
 import Modal from '../../components/Modal'
 import StatusBadge from '../../components/StatusBadge'
+import StatCard from '../../components/StatCard'
+import SectionHeader from '../../components/SectionHeader'
 import CustomerDistributionMap from '../../components/CustomerDistributionMap'
 import { formatDate, localDateKey } from '../../data/workspace'
 import { getFollowUpStatusInfo } from '../../services/followUp'
@@ -81,62 +83,6 @@ const MONTH_NAMES = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ]
-
-const TONE = {
-  blue: { icon: 'text-[#00529b]', accent: '#00529b', value: 'text-slate-900' },
-  emerald: { icon: 'text-emerald-600', accent: '#059669', value: 'text-emerald-700' },
-  amber: { icon: 'text-amber-600', accent: '#d97706', value: 'text-amber-700' },
-  rose: { icon: 'text-rose-600', accent: '#e11d48', value: 'text-rose-700' },
-  slate: { icon: 'text-slate-400', accent: '#94a3b8', value: 'text-slate-700' },
-}
-
-function MetricCard({ label, value, helper, icon: Icon, tone = 'blue', featured = false }) {
-  const t = TONE[tone]
-  return (
-    <div
-      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl bg-white p-3.5 transition-all duration-300 hover:-translate-y-0.5 ${featured
-        ? 'border border-[#00529b]/25 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(0,82,155,0.25)]'
-        : 'border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300/80 hover:shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-16px_rgba(15,23,42,0.18)]'
-        }`}
-    >
-      <span
-        className="pointer-events-none absolute inset-x-0 top-0 h-px opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: `linear-gradient(90deg, transparent, ${t.accent}, transparent)` }}
-      />
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-          {label}
-        </span>
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-slate-100 bg-slate-50/80">
-          <Icon size={13.5} strokeWidth={2.2} className={t.icon} />
-        </span>
-      </div>
-      <div className="mt-1.5">
-        <p className={`text-[26px] leading-none font-bold tabular-nums tracking-tight ${t.value}`}>
-          {value}
-        </p>
-        <p className="mt-1 text-[11px] font-medium text-slate-400">{helper}</p>
-      </div>
-    </div>
-  )
-}
-
-function SectionHeader({ icon: Icon, title, subtitle, trailing }) {
-  return (
-    <div className="flex flex-col gap-2 border-b border-slate-200/80 bg-[linear-gradient(180deg,#fbfdff_0%,#f8fafc_100%)] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-[#00529b]/15 bg-[#eaf3fb] text-[#00529b]">
-          <Icon size={14} strokeWidth={2.2} />
-        </span>
-        <div>
-          <h3 className="text-[13px] font-bold tracking-tight text-slate-900">{title}</h3>
-          {subtitle && <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{subtitle}</p>}
-        </div>
-      </div>
-      {trailing && <div className="self-start sm:self-auto">{trailing}</div>}
-    </div>
-  )
-}
 
 function AdminDashboardView({
   customers = [],
@@ -331,9 +277,9 @@ function AdminDashboardView({
 
   const kpiMetrics = [
     { label: 'RM Terdaftar', value: rmList.length, helper: `${rmList.filter((r) => r.status === 'approved').length} aktif`, icon: UsersRound, tone: 'blue', featured: true },
-    { label: 'Total Pertemuan', value: visitMetrics.plannedCount, helper: `${processMetrics.activeProcessCount} rangkaian aktif · ${visitMetrics.executeCount} Execute`, icon: CalendarDays, tone: 'blue' },
+    { label: 'Total Pertemuan', value: visitMetrics.plannedCount, helper: `${processMetrics.activeProcessCount} rangkaian aktif · ${visitMetrics.executeCount} Execute`, icon: CalendarDays, tone: 'sky' },
     { label: 'Pertemuan Selesai', value: visitMetrics.completedCount, helper: `${processMetrics.completedProcessCount} rangkaian tuntas`, icon: CalendarCheck2, tone: 'emerald' },
-    { label: 'Follow Up & Ulang', value: visitMetrics.followUpCount + visitMetrics.rescheduledCount + visitMetrics.notMetCount, helper: `${visitMetrics.followUpCount} FU · ${visitMetrics.rescheduledCount} Reschedule`, icon: RotateCcw, tone: 'amber' },
+    { label: 'Follow Up & Ulang', value: visitMetrics.followUpCount + visitMetrics.rescheduledCount + visitMetrics.notMetCount, helper: `${visitMetrics.followUpCount} FU · ${visitMetrics.rescheduledCount} Reschedule`, icon: RotateCcw, tone: 'orange' },
     { label: 'FU Terlambat', value: overdueFollowUpCount, helper: 'Perlu tindakan', icon: Clock3, tone: 'rose' },
   ]
 
@@ -391,7 +337,7 @@ function AdminDashboardView({
                 key={item.id}
                 type="button"
                 onClick={() => setFilterMode(item.id)}
-                className={`flex-1 rounded-[6px] px-3 py-1.5 text-[11.5px] font-semibold transition-all sm:flex-none ${filterMode === item.id
+                className={`flex-1 rounded-[6px] px-2 py-1.5 text-[11px] font-semibold transition-all sm:flex-none sm:px-3 sm:text-[11.5px] ${filterMode === item.id
                   ? 'bg-white text-[#00529b] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                   : 'text-slate-500 hover:text-slate-800'
                   }`}
@@ -407,7 +353,7 @@ function AdminDashboardView({
                 <select
                   value={selectedMonth}
                   onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                  className="form-control py-1 text-xs"
+                  className="form-control w-full py-1 text-xs sm:w-auto"
                 >
                   {MONTH_NAMES.map((m, idx) => (
                     <option key={m} value={idx + 1}>{m}</option>
@@ -416,7 +362,7 @@ function AdminDashboardView({
                 <select
                   value={selectedYear}
                   onChange={(e) => setSelectedYear(Number(e.target.value))}
-                  className="form-control py-1 text-xs"
+                  className="form-control w-full py-1 text-xs sm:w-auto"
                 >
                   {[2024, 2025, 2026, 2027].map((yr) => (
                     <option key={yr} value={yr}>{yr}</option>
@@ -446,7 +392,7 @@ function AdminDashboardView({
             <select
               value={selectedRmId}
               onChange={(e) => setSelectedRmId(e.target.value)}
-              className="form-control py-1 text-xs"
+              className="form-control w-full py-1 text-xs sm:w-auto"
             >
               <option value="Semua">Seluruh RM</option>
               {rmList.map((rm) => (
@@ -486,7 +432,7 @@ function AdminDashboardView({
       {/* ── KPI Metric Cards (5 kartu esensial, ringkas & hemat ruang) ──────── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         {kpiMetrics.map((m) => (
-          <MetricCard key={m.label} {...m} />
+          <StatCard key={m.label} {...m} />
         ))}
       </div>
 

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
-import { Layers, Link2, LoaderCircle } from 'lucide-react'
+import { Layers, Link2 } from 'lucide-react'
 import Modal from './Modal'
+import FormAlert from './FormAlert'
+import ModalFormFooter from './ModalFormFooter'
 import { FOLLOW_UP_PRIORITIES, FOLLOW_UP_TYPES } from '../services/followUp'
 import { localDateKey } from '../data/workspace'
 
@@ -105,13 +107,10 @@ function FollowUpFormModal({
       title={isEditing ? 'Edit Agenda Follow-up' : 'Jadwalkan Follow-up'}
       description="Atur tanggal, waktu, dan rincian tindak lanjut nasabah."
       onClose={onClose}
+      closeDisabled={isSubmitting}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        {error && (
-          <p className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700" role="alert">
-            {error}
-          </p>
-        )}
+        <FormAlert message={error} />
 
         {/* Linked Visit Indicator */}
         {(form.appointmentId || appointment) && (
@@ -311,31 +310,12 @@ function FollowUpFormModal({
           </div>
         )}
 
-        <div className="sticky bottom-0 -mx-3.5 -mb-3.5 flex flex-col-reverse justify-end gap-2 border-t border-slate-100 bg-white px-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:mx-0 sm:mb-0 sm:flex-row sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSubmitting}
-            className="button-secondary !min-h-[44px] w-full sm:w-auto"
-          >
-            Batal
-          </button>
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="button-orange !min-h-[44px] w-full sm:w-auto"
-          >
-            {isSubmitting ? (
-              <>
-                <LoaderCircle size={15} className="animate-spin" /> Menyimpan...
-              </>
-            ) : isEditing ? (
-              'Simpan Perubahan'
-            ) : (
-              'Buat Follow-up'
-            )}
-          </button>
-        </div>
+        <ModalFormFooter
+          onCancel={onClose}
+          loading={isSubmitting}
+          submitVariant={isEditing ? 'primary' : 'orange'}
+          submitLabel={isEditing ? 'Simpan Perubahan' : 'Buat Follow-up'}
+        />
       </form>
     </Modal>
   )

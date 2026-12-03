@@ -164,15 +164,26 @@ input.pr-10 {
 }
 
 .form-control.\!pr-11,
-input.\!pr-11 {
+input.\!pr-11,
+.form-control.pr-11,
+input.pr-11 {
   padding-right: 2.85rem !important;
+}
+
+/* Disable browser-native Edge/IE password reveal & clear controls so only our single custom eye button renders */
+.password-input-field::-ms-reveal,
+.password-input-field::-ms-clear,
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
 }
 
 /* Standard Buttons */
 .button-primary,
 .button-orange,
 .button-secondary,
-.button-danger {
+.button-danger,
+.button-danger-solid {
   display: inline-flex;
   min-height: 40px;
   align-items: center;
@@ -190,32 +201,54 @@ input.\!pr-11 {
   border: 1px solid #00529b;
   background: #00529b;
   color: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 82 155 / 16%);
 }
 
-.button-primary:hover {
+.button-primary:hover:not(:disabled) {
   border-color: #003b70;
   background: #003b70;
+}
+
+.button-primary:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 
 .button-orange {
   border: 1px solid #f37021;
   background: #f37021;
   color: #ffffff;
+  box-shadow: 0 1px 2px rgb(243 112 33 / 22%);
 }
 
-.button-orange:hover {
+.button-orange:hover:not(:disabled) {
   border-color: #df5c12;
   background: #df5c12;
 }
 
+.button-orange:active:not(:disabled) {
+  border-color: #c84f0d;
+  background: #c84f0d;
+  transform: translateY(0.5px);
+}
+
+.button-primary:disabled,
+.button-orange:disabled,
+.button-secondary:disabled,
+.button-danger:disabled,
+.button-danger-solid:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  box-shadow: none;
+}
+
 .button-secondary {
-  border: 1px solid #e2e8f0;
+  border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #334155;
 }
 
 .button-secondary:hover {
-  border-color: #cbd5e1;
+  border-color: #94a3b8;
   background: #f8fafc;
   color: #0f172a;
 }
@@ -230,6 +263,18 @@ input.\!pr-11 {
   border-color: #fda4af;
   background: #ffe4e6;
   color: #9f1239;
+}
+
+.button-danger-solid {
+  border: 1px solid #dc2626;
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgb(220 38 38 / 18%);
+}
+
+.button-danger-solid:hover {
+  border-color: #b91c1c;
+  background: #b91c1c;
 }
 
 /* Shell Layout */
@@ -266,15 +311,33 @@ input.\!pr-11 {
 
 /* Auth Pages Standard */
 .auth-page {
-  background: #f1f5f9;
+  background:
+    radial-gradient(circle at top right, rgb(0 82 155 / 7%), transparent 46%),
+    radial-gradient(circle at bottom left, rgb(243 112 33 / 5%), transparent 42%),
+    linear-gradient(180deg, #f4f7fb 0%, #edf2f8 100%);
 }
 
 .auth-card {
-  width: min(100%, 440px);
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  width: 100%;
+  border: 1px solid rgb(203 213 225 / 75%);
+  border-radius: 16px;
   background: #ffffff;
-  box-shadow: 0 10px 25px -5px rgb(15 23 42 / 8%), 0 8px 10px -6px rgb(15 23 42 / 4%);
+  box-shadow: 0 16px 36px -14px rgb(15 23 42 / 12%), 0 2px 6px -1px rgb(15 23 42 / 4%);
+}
+
+.modal-panel {
+  animation: modal-in 160ms ease-out;
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .brand-wordmark {
@@ -305,24 +368,43 @@ input.\!pr-11 {
   bottom: 20px;
   z-index: 80;
   display: flex;
-  max-width: calc(100vw - 40px);
+  width: min(420px, calc(100vw - 32px));
   align-items: center;
-  gap: 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #ffffff;
-  padding: 10px 16px;
-  color: #1e293b;
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 10px 25px -5px rgb(15 23 42 / 12%);
+  gap: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 12px;
+  padding: 12px 14px 12px 16px;
+  box-shadow: 0 16px 32px -12px rgb(15 23 42 / 22%), 0 4px 10px -2px rgb(15 23 42 / 8%);
   animation: toast-in 180ms ease-out;
+}
+
+@media (max-width: 639px) {
+  .toast-message {
+    top: calc(env(safe-area-inset-top, 0px) + 64px);
+    right: 12px;
+    left: 12px;
+    bottom: auto;
+    width: auto;
+    animation: toast-in-top 180ms ease-out;
+  }
 }
 
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toast-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
   }
   to {
     opacity: 1;
@@ -344,6 +426,18 @@ input.\!pr-11 {
 .touch-target {
   min-height: 44px;
   min-width: 44px;
+}
+
+@media (max-width: 359px) {
+  .button-primary,
+  .button-orange,
+  .button-secondary,
+  .button-danger,
+  .button-danger-solid {
+    white-space: normal;
+    text-align: center;
+    padding: 8px 12px;
+  }
 }
 
 @media (max-width: 639px) {

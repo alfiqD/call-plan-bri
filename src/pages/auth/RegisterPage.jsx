@@ -2,17 +2,17 @@ import { useState, useMemo } from 'react'
 import {
   ArrowRight,
   CheckCircle2,
-  Eye,
-  EyeOff,
   Info,
   LoaderCircle,
-  Lock,
   Mail,
+  ShieldAlert,
   ShieldCheck,
   User,
 } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
+import AuthLayout from '../../components/AuthLayout'
 import BrandWordmark from '../../components/BrandWordmark'
+import PasswordInput from '../../components/PasswordInput'
 
 function RegisterPage({ onNavigate }) {
   const { signUp, isConfigured } = useAuth()
@@ -21,25 +21,25 @@ function RegisterPage({ onNavigate }) {
   const [jenisRm, setJenisRm] = useState('RMFT')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
 
   const passwordStrength = useMemo(() => {
-    if (!password) return { score: 0, label: 'Belum diisi', color: 'bg-slate-200' }
+    if (!password) return { score: 0, label: 'Belum diisi', color: 'bg-slate-200', textColor: 'text-slate-500' }
     let score = 0
     if (password.length >= 6) score += 1
     if (password.length >= 8) score += 1
     if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1
     if (/[0-9]/.test(password)) score += 1
 
-    if (score <= 1) return { score: 1, label: 'Lemah (min. 6 karakter)', color: 'bg-rose-500' }
-    if (score <= 2) return { score: 2, label: 'Cukup Aman', color: 'bg-amber-500' }
-    return { score: 3, label: 'Kuat', color: 'bg-emerald-500' }
+    if (score <= 1) return { score: 1, label: 'Lemah (min. 6 karakter)', color: 'bg-rose-500', textColor: 'text-rose-600' }
+    if (score <= 2) return { score: 2, label: 'Cukup Aman', color: 'bg-amber-500', textColor: 'text-amber-600' }
+    return { score: 3, label: 'Kuat', color: 'bg-emerald-500', textColor: 'text-emerald-600' }
   }, [password])
 
   const passwordsMatch = confirmPassword.length > 0 && password === confirmPassword
+  const passwordsMismatch = confirmPassword.length > 0 && password !== confirmPassword
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -93,277 +93,276 @@ function RegisterPage({ onNavigate }) {
     }
   }
 
-  return (
-    <div className="auth-page flex min-h-screen items-center justify-center p-3 sm:p-6">
-      <div className="auth-card p-4 sm:p-8">
-        {success ? (
-          <div className="py-4 text-center">
-            <div className="mb-4">
-              <BrandWordmark className="text-2xl" />
-            </div>
-            <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
-              <CheckCircle2 size={32} />
-            </div>
-            <h1 className="mt-4 text-lg font-bold text-slate-900">
-              Pendaftaran Berhasil
-            </h1>
-            <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-              Akun untuk <strong className="text-slate-800">{email}</strong> telah terdaftar.
+  if (success) {
+    return (
+      <AuthLayout showHeader={false} maxWidth="max-w-[440px]">
+        <div className="py-2 text-center">
+          <div className="mb-5">
+            <BrandWordmark className="text-[24px] tracking-tight" />
+            <p className="mt-1 text-[11px] font-medium text-slate-500">
+              Bank BRI KCP Iskandar Palembang
             </p>
-
-            <div className="my-4 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-left text-xs text-blue-900">
-              <div className="flex items-start gap-2">
-                <ShieldCheck size={16} className="mt-0.5 shrink-0 text-[#00529b]" />
-                <p className="text-[11px] leading-relaxed">
-                  Akun berstatus <b>Menunggu Persetujuan</b>. Hubungi Administrator untuk mengaktifkan akun Anda.
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('login')}
-              className="button-primary !min-h-[44px] w-full"
-            >
-              <span>Lanjut ke Halaman Masuk</span>
-              <ArrowRight size={14} />
-            </button>
           </div>
-        ) : (
-          <div>
-            {/* Brand Header */}
-            <div className="text-center pb-4 border-b border-slate-100">
-              <BrandWordmark className="text-2xl" />
-              <p className="mt-1 text-xs text-slate-500">
-                Bank BRI KCP Iskandar Palembang
-              </p>
-              <h1 className="mt-3 text-lg font-bold text-slate-900">
-                Daftar Akun RM
-              </h1>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Pendaftaran akun Relationship Manager
-              </p>
-            </div>
 
-            {/* Concise notice */}
-            <div className="mt-3.5 flex items-start gap-2 rounded-lg border border-blue-100 bg-blue-50/60 p-2.5 text-xs text-blue-900">
-              <Info size={14} className="mt-0.5 shrink-0 text-[#00529b]" />
-              <p className="text-[11px] leading-relaxed">
-                Akun baru memiliki peran RM dan memerlukan persetujuan Admin sebelum dapat digunakan.
-              </p>
-            </div>
+          <div className="mx-auto flex size-14 items-center justify-center rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-600">
+            <CheckCircle2 size={28} />
+          </div>
 
-            {error && (
-              <div
-                className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800"
-                role="alert"
-              >
-                {error}
-              </div>
-            )}
+          <h1 className="mt-4 text-lg font-bold tracking-tight text-slate-900">
+            Pendaftaran Berhasil Dikirim
+          </h1>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+            Akun RM untuk <strong className="break-all text-slate-900">{email}</strong> ({jenisRm}) telah tercatat di sistem.
+          </p>
 
-            <form onSubmit={handleSubmit} className="mt-4 space-y-3">
-              <label className="block">
-                <span className="text-xs font-semibold text-slate-700">Nama Lengkap</span>
-                <div className="relative mt-1">
-                  <User className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Contoh: Ahmad Fauzi"
-                    required
-                    maxLength={150}
-                    className="form-control !pl-10 text-xs"
-                  />
-                </div>
-              </label>
-
-              {/* Pilihan Jenis RM (Wajib) */}
-              <div>
-                <span className="block text-xs font-semibold text-slate-700">
-                  Jenis Relationship Manager <span className="text-rose-500">*</span>
-                </span>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  Pilih divisi penugasan spesialisasi Anda di Bank BRI.
+          <div className="my-5 rounded-xl border border-blue-200/80 bg-[#f0f6fc] p-3.5 text-left">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck size={17} className="mt-0.5 shrink-0 text-[#00529b]" />
+              <div className="space-y-1 text-xs leading-relaxed text-slate-700">
+                <p className="font-semibold text-[#003b70]">Menunggu Persetujuan Admin</p>
+                <p>
+                  Akun Anda akan aktif setelah diverifikasi dan disetujui oleh Administrator KCP Iskandar Palembang.
                 </p>
-                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <label
-                    className={`relative flex cursor-pointer flex-col rounded-lg border p-3 transition-all ${
-                      jenisRm === 'RMFT'
-                        ? 'border-[#00529b] bg-[#f0f6fc] shadow-[0_0_0_1px_#00529b]'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="jenisRm"
-                      value="RMFT"
-                      checked={jenisRm === 'RMFT'}
-                      onChange={() => setJenisRm('RMFT')}
-                      className="sr-only"
-                    />
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-900">RMFT</span>
-                      <span
-                        className={`size-3.5 rounded-full border flex items-center justify-center ${
-                          jenisRm === 'RMFT'
-                            ? 'border-[#00529b] bg-[#00529b]'
-                            : 'border-slate-300 bg-white'
-                        }`}
-                      >
-                        {jenisRm === 'RMFT' && <span className="size-1.5 rounded-full bg-white" />}
-                      </span>
-                    </div>
-                    <span className="mt-0.5 text-[10.5px] font-semibold text-[#00529b]">
-                      Funding & Transaction
-                    </span>
-                    <span className="mt-1 text-[10px] leading-tight text-slate-500">
-                      Penghimpunan dana, CASA, giro, deposito, & transaksi
-                    </span>
-                  </label>
-
-                  <label
-                    className={`relative flex cursor-pointer flex-col rounded-lg border p-3 transition-all ${
-                      jenisRm === 'RMSME'
-                        ? 'border-[#00529b] bg-[#f0f6fc] shadow-[0_0_0_1px_#00529b]'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="jenisRm"
-                      value="RMSME"
-                      checked={jenisRm === 'RMSME'}
-                      onChange={() => setJenisRm('RMSME')}
-                      className="sr-only"
-                    />
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-900">RMSME</span>
-                      <span
-                        className={`size-3.5 rounded-full border flex items-center justify-center ${
-                          jenisRm === 'RMSME'
-                            ? 'border-[#00529b] bg-[#00529b]'
-                            : 'border-slate-300 bg-white'
-                        }`}
-                      >
-                        {jenisRm === 'RMSME' && <span className="size-1.5 rounded-full bg-white" />}
-                      </span>
-                    </div>
-                    <span className="mt-0.5 text-[10.5px] font-semibold text-[#00529b]">
-                      Small Medium Enterprise
-                    </span>
-                    <span className="mt-1 text-[10px] leading-tight text-slate-500">
-                      Penyaluran kredit & pembiayaan sektor usaha UMKM
-                    </span>
-                  </label>
-                </div>
               </div>
+            </div>
+          </div>
 
-              <label className="block">
-                <span className="text-xs font-semibold text-slate-700">Alamat Email</span>
-                <div className="relative mt-1">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nama@bri.co.id"
-                    required
-                    autoComplete="email"
-                    className="form-control !pl-10 text-xs"
-                  />
-                </div>
-              </label>
+          <button
+            type="button"
+            onClick={() => onNavigate('login')}
+            className="button-primary !min-h-[46px] w-full text-[13.5px]"
+          >
+            <span>Lanjut ke Halaman Masuk</span>
+            <ArrowRight size={15} />
+          </button>
+        </div>
+      </AuthLayout>
+    )
+  }
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Kata Sandi</span>
-                  <div className="relative mt-1">
-                    <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Min. 6 karakter"
-                      required
-                      autoComplete="new-password"
-                      className="form-control !pl-10 !pr-10 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 flex size-7 items-center justify-center rounded text-slate-400 hover:text-slate-600 transition"
-                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-                    >
-                      {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                  </div>
-                </label>
+  return (
+    <AuthLayout
+      title="Daftar Akun RM"
+      subtitle="Pendaftaran akun Relationship Manager baru"
+      maxWidth="max-w-[480px]"
+      footer={
+        <p className="text-xs text-slate-600">
+          Sudah memiliki akun?{' '}
+          <button
+            type="button"
+            onClick={() => onNavigate('login')}
+            className="font-semibold text-[#00529b] transition hover:text-[#003b70] hover:underline"
+          >
+            Masuk di sini
+          </button>
+        </p>
+      }
+    >
+      {/* Approval Info Notice */}
+      <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-blue-200/70 bg-[#f0f6fc]/80 px-3.5 py-2.5 text-xs text-slate-700">
+        <Info size={15} className="mt-0.5 shrink-0 text-[#00529b]" />
+        <p className="leading-relaxed">
+          Akun baru terdaftar sebagai <strong className="text-[#003b70]">Relationship Manager</strong> dan memerlukan persetujuan Admin sebelum dapat digunakan.
+        </p>
+      </div>
 
-                <label className="block">
-                  <span className="text-xs font-semibold text-slate-700">Konfirmasi Sandi</span>
-                  <div className="relative mt-1">
-                    <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Ulangi kata sandi"
-                      required
-                      autoComplete="new-password"
-                      className="form-control !pl-10 text-xs"
-                    />
-                  </div>
-                </label>
-              </div>
+      {error && (
+        <div
+          className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-800"
+          role="alert"
+        >
+          <ShieldAlert size={16} className="mt-0.5 shrink-0 text-rose-600" />
+          <p className="leading-relaxed">{error}</p>
+        </div>
+      )}
 
-              {password.length > 0 && (
-                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
-                  <span>Kekuatan sandi: <b className="text-slate-700">{passwordStrength.label}</b></span>
-                  {passwordsMatch && (
-                    <span className="font-semibold text-emerald-600 flex items-center gap-1">
-                      <CheckCircle2 size={12} /> Cocok
-                    </span>
-                  )}
-                </div>
-              )}
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        <label className="block">
+          <span className="text-xs font-semibold text-slate-700">Nama Lengkap</span>
+          <div className="relative mt-1.5">
+            <User className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Contoh: Ahmad Fauzi"
+              required
+              maxLength={150}
+              autoComplete="name"
+              className="form-control !min-h-[44px] pl-10"
+            />
+          </div>
+        </label>
 
-              <button
-                type="submit"
-                disabled={loading || !isConfigured}
-                className="button-primary !min-h-[44px] w-full mt-2"
-              >
-                {loading ? (
-                  <>
-                    <LoaderCircle size={15} className="animate-spin text-white" />
-                    <span>Mendaftarkan...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Daftar Akun</span>
-                    <ArrowRight size={14} />
-                  </>
-                )}
-              </button>
-            </form>
-
-            <div className="mt-5 border-t border-slate-100 pt-3.5 text-center">
-              <p className="text-xs text-slate-600">
-                Sudah memiliki akun?{' '}
-                <button
-                  type="button"
-                  onClick={() => onNavigate('login')}
-                  className="font-bold text-[#00529b] hover:underline"
+        {/* Pilihan Jenis RM (Wajib) */}
+        <fieldset>
+          <legend className="text-xs font-semibold text-slate-700">
+            Spesialisasi RM <span className="text-rose-500">*</span>
+          </legend>
+          <div className="mt-1.5 grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2">
+            <label
+              className={`relative flex cursor-pointer flex-col rounded-xl border p-3 transition-all ${
+                jenisRm === 'RMFT'
+                  ? 'border-[#00529b] bg-[#f0f6fc] ring-1 ring-[#00529b]'
+                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+              }`}
+            >
+              <input
+                type="radio"
+                name="jenisRm"
+                value="RMFT"
+                checked={jenisRm === 'RMFT'}
+                onChange={() => setJenisRm('RMFT')}
+                className="sr-only"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">RMFT</span>
+                <span
+                  className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition ${
+                    jenisRm === 'RMFT'
+                      ? 'border-[#00529b] bg-[#00529b]'
+                      : 'border-slate-300 bg-white'
+                  }`}
                 >
-                  Masuk di sini
-                </button>
-              </p>
+                  {jenisRm === 'RMFT' && <span className="size-1.5 rounded-full bg-white" />}
+                </span>
+              </div>
+              <span className="mt-1 text-[11px] font-semibold leading-tight text-[#00529b]">
+                Funding &amp; Transaction
+              </span>
+              <span className="mt-1 hidden text-[10.5px] leading-snug text-slate-500 min-[380px]:block">
+                Penghimpunan dana, giro, deposito &amp; transaksi
+              </span>
+            </label>
+
+            <label
+              className={`relative flex cursor-pointer flex-col rounded-xl border p-3 transition-all ${
+                jenisRm === 'RMSME'
+                  ? 'border-[#00529b] bg-[#f0f6fc] ring-1 ring-[#00529b]'
+                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+              }`}
+            >
+              <input
+                type="radio"
+                name="jenisRm"
+                value="RMSME"
+                checked={jenisRm === 'RMSME'}
+                onChange={() => setJenisRm('RMSME')}
+                className="sr-only"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">RMSME</span>
+                <span
+                  className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition ${
+                    jenisRm === 'RMSME'
+                      ? 'border-[#00529b] bg-[#00529b]'
+                      : 'border-slate-300 bg-white'
+                  }`}
+                >
+                  {jenisRm === 'RMSME' && <span className="size-1.5 rounded-full bg-white" />}
+                </span>
+              </div>
+              <span className="mt-1 text-[11px] font-semibold leading-tight text-[#00529b]">
+                Small Medium Enterprise
+              </span>
+              <span className="mt-1 hidden text-[10.5px] leading-snug text-slate-500 min-[380px]:block">
+                Penyaluran kredit &amp; pembiayaan UMKM
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <label className="block">
+          <span className="text-xs font-semibold text-slate-700">Alamat Email</span>
+          <div className="relative mt-1.5">
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="nama@bri.co.id"
+              required
+              autoComplete="email"
+              className="form-control !min-h-[44px] pl-10"
+            />
+          </div>
+        </label>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="text-xs font-semibold text-slate-700">Kata Sandi</span>
+            <PasswordInput
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Min. 6 karakter"
+              required
+              autoComplete="new-password"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-xs font-semibold text-slate-700">Konfirmasi Sandi</span>
+            <PasswordInput
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Ulangi kata sandi"
+              required
+              autoComplete="new-password"
+              showLabel="Tampilkan konfirmasi sandi"
+              hideLabel="Sembunyikan konfirmasi sandi"
+            />
+          </label>
+        </div>
+
+        {password.length > 0 && (
+          <div className="space-y-1.5 pt-0.5">
+            <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
+              {[1, 2, 3].map((level) => (
+                <span
+                  key={level}
+                  className={`h-1 rounded-full transition-colors ${
+                    passwordStrength.score >= level ? passwordStrength.color : 'bg-slate-200'
+                  }`}
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+              <span className="text-slate-500">
+                Kekuatan sandi: <strong className={passwordStrength.textColor}>{passwordStrength.label}</strong>
+              </span>
+              {passwordsMatch && (
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">
+                  <CheckCircle2 size={12} /> Kata sandi cocok
+                </span>
+              )}
+              {passwordsMismatch && (
+                <span className="font-semibold text-rose-600">
+                  Konfirmasi belum cocok
+                </span>
+              )}
             </div>
           </div>
         )}
-      </div>
-    </div>
+
+        <button
+          type="submit"
+          disabled={loading || !isConfigured}
+          className="button-primary !min-h-[46px] mt-1 w-full text-[13.5px] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <>
+              <LoaderCircle size={16} className="animate-spin text-white" />
+              <span>Mendaftarkan...</span>
+            </>
+          ) : (
+            <>
+              <span>Daftar Akun</span>
+              <ArrowRight size={15} />
+            </>
+          )}
+        </button>
+      </form>
+    </AuthLayout>
   )
 }
 

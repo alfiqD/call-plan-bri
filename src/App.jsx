@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LoaderCircle, RefreshCw } from 'lucide-react'
 import AppShell from './components/AppShell'
+import ToastNotification from './components/ToastNotification'
 import { AuthProvider } from './context/AuthContext'
 import { useAuth } from './context/useAuth'
 import { isSupabaseConfigured, supabase } from './services/supabase'
@@ -99,11 +100,14 @@ function MainWorkspace() {
   const debounceTimerRef = useRef(null)
   const lastFocusFetchRef = useRef(0)
 
+  const userId = user?.id
+  const profileRole = profile?.role || 'rm'
+
   const reloadWorkspaceSilent = useCallback(async () => {
     if (isFetchingRef.current) return
     isFetchingRef.current = true
     try {
-      const filterUser = isAdmin ? null : { id: user?.id, role: profile?.role || 'rm' }
+      const filterUser = isAdmin ? null : { id: userId, role: profileRole }
       const [customers, appointments, followUps, processes] = await Promise.all([
         fetchCustomers(),
         fetchAppointments(filterUser),
@@ -116,7 +120,7 @@ function MainWorkspace() {
     } finally {
       isFetchingRef.current = false
     }
-  }, [isAdmin, user, profile])
+  }, [isAdmin, userId, profileRole])
 
   const scheduleDebouncedReload = useCallback(() => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current)
@@ -310,11 +314,11 @@ function MainWorkspace() {
       )
       .subscribe()
 
-    // Refetch otomatis saat browser/tab kembali aktif/fokus
+    // Refetch otomatis secara senyap saat browser/tab kembali aktif (throttle 30 detik, tanpa remount/loader)
     const handleFocusOrVisible = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         const now = Date.now()
-        if (now - lastFocusFetchRef.current > 6000) {
+        if (now - lastFocusFetchRef.current > 30000) {
           lastFocusFetchRef.current = now
           scheduleDebouncedReload()
         }
@@ -335,7 +339,7 @@ function MainWorkspace() {
 
   useEffect(() => {
     if (!toast) return undefined
-    const timeout = window.setTimeout(() => setToast(''), 3500)
+    const timeout = window.setTimeout(() => setToast(null), 4000)
     return () => window.clearTimeout(timeout)
   }, [toast])
 
@@ -622,12 +626,7 @@ function MainWorkspace() {
         </Suspense>
       )}
 
-      {toast && (
-        <div className="toast-message" role="status">
-          <span className="flex size-7 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">✓</span>
-          {toast}
-        </div>
-      )}
+      <ToastNotification toast={toast} onDismiss={() => setToast(null)} />
     </AppShell>
   )
 }

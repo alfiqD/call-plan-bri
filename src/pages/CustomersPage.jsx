@@ -1,6 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import {
-  AlertTriangle,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -11,12 +10,15 @@ import {
   Pencil,
   Phone,
   Plus,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   UsersRound,
+  X,
 } from 'lucide-react'
 import CustomerForm from '../components/CustomerForm'
-import Modal from '../components/Modal'
+import ConfirmDialog from '../components/ConfirmDialog'
 import StatusBadge from '../components/StatusBadge'
 import CustomerFollowUpHistoryModal from '../components/CustomerFollowUpHistoryModal'
 import CustomerActivityTimelineModal from '../components/CustomerActivityTimelineModal'
@@ -42,6 +44,7 @@ function CustomersPage({
   const [customerKindFilter, setCustomerKindFilter] = useState('')
   const [businessTypeFilter, setBusinessTypeFilter] = useState('')
   const [loanStatusFilter, setLoanStatusFilter] = useState('')
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false)
   const [page, setPage] = useState(1)
   const [editingCustomer, setEditingCustomer] = useState(null)
   const [isCreating, setIsCreating] = useState(false)
@@ -147,7 +150,7 @@ function CustomersPage({
         <button
           type="button"
           onClick={() => setIsCreating(true)}
-          className="inline-flex min-h-[40px] items-center gap-1.5 self-start rounded-lg bg-[#00529b] px-3.5 py-2 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#00447f] active:translate-y-px sm:self-auto"
+          className="button-orange !min-h-[40px] self-start px-3.5 text-xs sm:self-auto"
         >
           <Plus size={15} /> Tambah Nasabah
         </button>
@@ -159,55 +162,135 @@ function CustomersPage({
         </div>
       )}
 
-      {/* ── Filter Toolbar ──────────────────────────────────────────── */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <div className="relative w-full">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-          <input
-            value={query}
-            onChange={(event) => { setQuery(event.target.value); setPage(1) }}
-            placeholder="Cari nama nasabah, PIC, jenis usaha, no. rekening, atau telepon..."
-            className="form-control pl-9 text-xs"
-            aria-label="Cari nasabah"
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <select
-            value={customerKindFilter}
-            onChange={(event) => { setCustomerKindFilter(event.target.value); setPage(1) }}
-            className="form-control text-xs"
-            aria-label="Filter jenis nasabah"
-          >
-            <option value="">Semua Jenis</option>
-            {filterOptions.customerKinds.map((option) => <option key={option} value={option}>{option}</option>)}
-          </select>
-          <select
-            value={businessTypeFilter}
-            onChange={(event) => { setBusinessTypeFilter(event.target.value); setPage(1) }}
-            className="form-control text-xs"
-            aria-label="Filter jenis usaha"
-          >
-            <option value="">Semua Jenis Usaha</option>
-            {filterOptions.businessTypes.map((option) => <option key={option} value={option}>{option}</option>)}
-          </select>
-          <select
-            value={loanStatusFilter}
-            onChange={(event) => { setLoanStatusFilter(event.target.value); setPage(1) }}
-            className="form-control text-xs"
-            aria-label="Filter status pinjaman"
-          >
-            <option value="">Semua Status Pinjaman</option>
-            {filterOptions.loanStatuses.map((option) => <option key={option} value={option}>{option}</option>)}
-          </select>
-          <button
-            type="button"
-            onClick={resetFilters}
-            disabled={!query && !customerKindFilter && !businessTypeFilter && !loanStatusFilter}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#00529b]/30 hover:bg-[#f7fbff] hover:text-[#00529b] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Hapus Filter
-          </button>
-        </div>
+      {/* ── Compact Filter Toolbar ──────────────────────────────────── */}
+      <div className="rounded-xl border border-slate-200/85 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        {(() => {
+          const activeDropdownCount = [customerKindFilter, businessTypeFilter, loanStatusFilter].filter(Boolean).length
+          const hasAnyFilter = Boolean(query.trim()) || activeDropdownCount > 0
+          return (
+            <>
+              <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+                {/* Search + Mobile Filter Button */}
+                <div className="flex items-center gap-2 lg:flex-1">
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={query}
+                      onChange={(event) => { setQuery(event.target.value); setPage(1) }}
+                      placeholder="Cari nama nasabah, PIC, jenis usaha, no. rekening, atau telepon..."
+                      className="form-control !min-h-[38px] pl-9 text-xs"
+                      aria-label="Cari nasabah"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setMobileFilterOpen((open) => !open)}
+                    aria-expanded={mobileFilterOpen}
+                    className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition lg:hidden ${
+                      mobileFilterOpen || activeDropdownCount > 0
+                        ? 'border-[#00529b]/35 bg-[#eaf3fb] text-[#00529b]'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <SlidersHorizontal size={14} />
+                    <span>Filter</span>
+                    {activeDropdownCount > 0 && (
+                      <span className="flex size-4.5 items-center justify-center rounded-full bg-[#00529b] text-[10px] font-bold text-white">
+                        {activeDropdownCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                {/* Dropdowns: 1-row on lg+, Collapsible on Mobile */}
+                <div className={`${mobileFilterOpen ? 'grid' : 'hidden'} grid-cols-1 gap-2 pt-1 sm:grid-cols-3 lg:flex lg:items-center lg:pt-0`}>
+                  <select
+                    value={customerKindFilter}
+                    onChange={(event) => { setCustomerKindFilter(event.target.value); setPage(1) }}
+                    className="form-control !min-h-[38px] text-xs lg:w-36"
+                    aria-label="Filter jenis nasabah"
+                  >
+                    <option value="">Semua Jenis</option>
+                    {filterOptions.customerKinds.map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                  <select
+                    value={businessTypeFilter}
+                    onChange={(event) => { setBusinessTypeFilter(event.target.value); setPage(1) }}
+                    className="form-control !min-h-[38px] text-xs lg:w-40"
+                    aria-label="Filter jenis usaha"
+                  >
+                    <option value="">Semua Usaha</option>
+                    {filterOptions.businessTypes.map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                  <select
+                    value={loanStatusFilter}
+                    onChange={(event) => { setLoanStatusFilter(event.target.value); setPage(1) }}
+                    className="form-control !min-h-[38px] text-xs lg:w-44"
+                    aria-label="Filter status pinjaman"
+                  >
+                    <option value="">Semua Status Pinjaman</option>
+                    {filterOptions.loanStatuses.map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                  {hasAnyFilter && (
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-[#00529b] transition hover:border-[#00529b]/30 hover:bg-[#eaf3fb]"
+                    >
+                      <RotateCcw size={12} /> Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Active Filter Chips */}
+              {activeDropdownCount > 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 text-[11px]">
+                  <span className="text-slate-400">Filter aktif:</span>
+                  {customerKindFilter && (
+                    <button
+                      type="button"
+                      onClick={() => { setCustomerKindFilter(''); setPage(1) }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#00529b]/20 bg-[#eaf3fb] px-2.5 py-0.5 font-semibold text-[#00529b] hover:bg-blue-100/70"
+                    >
+                      <span>{customerKindFilter}</span>
+                      <X size={11} />
+                    </button>
+                  )}
+                  {businessTypeFilter && (
+                    <button
+                      type="button"
+                      onClick={() => { setBusinessTypeFilter(''); setPage(1) }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#00529b]/20 bg-[#eaf3fb] px-2.5 py-0.5 font-semibold text-[#00529b] hover:bg-blue-100/70"
+                    >
+                      <span>Usaha: {businessTypeFilter}</span>
+                      <X size={11} />
+                    </button>
+                  )}
+                  {loanStatusFilter && (
+                    <button
+                      type="button"
+                      onClick={() => { setLoanStatusFilter(''); setPage(1) }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#00529b]/20 bg-[#eaf3fb] px-2.5 py-0.5 font-semibold text-[#00529b] hover:bg-blue-100/70"
+                    >
+                      <span>Pinjaman: {loanStatusFilter}</span>
+                      <X size={11} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold text-[#00529b] transition hover:bg-[#eaf3fb] lg:hidden"
+                  >
+                    <RotateCcw size={11} /> Reset semua
+                  </button>
+                </div>
+              )}
+            </>
+          )
+        })()}
       </div>
 
       {/* ── Desktop Table View ──────────────────────────────────────── */}
@@ -500,51 +583,27 @@ function CustomersPage({
       )}
 
       {customerToDelete && (
-        <Modal
-          title="Nonaktifkan Nasabah"
-          description={`Nonaktifkan data ${customerToDelete.name}?`}
+        <ConfirmDialog
+          isOpen={Boolean(customerToDelete)}
+          title="Nonaktifkan Data Nasabah"
+          description="Tindakan ini akan menghapus nasabah dari daftar operasional aktif."
+          message={`Apakah Anda yakin ingin menonaktifkan ${customerToDelete.name}?`}
+          detail="Nasabah akan disembunyikan dari daftar aktif. Jadwal dan riwayat kunjungan yang sudah tercatat tetap aman di sistem."
+          variant="danger"
+          confirmLabel="Ya, Nonaktifkan"
+          cancelLabel="Batal"
+          confirmIcon={Trash2}
+          loading={isDeletingCustomer}
+          loadingLabel="Menonaktifkan..."
+          error={deleteError}
+          onConfirm={deleteCustomer}
           onClose={() => {
             if (!isDeletingCustomer) {
               setCustomerToDelete(null)
               setDeleteError('')
             }
           }}
-        >
-          <div className="space-y-4">
-            <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
-              <p className="text-[11px] leading-relaxed">
-                Nasabah akan disembunyikan dari daftar aktif. Jadwal dan riwayat kunjungan tetap tersimpan di sistem.
-              </p>
-            </div>
-
-            {deleteError && (
-              <p className="text-xs text-rose-600" role="alert">{deleteError}</p>
-            )}
-
-            <div className="flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-3 sm:flex-row">
-              <button
-                type="button"
-                onClick={() => {
-                  setCustomerToDelete(null)
-                  setDeleteError('')
-                }}
-                disabled={isDeletingCustomer}
-                className="button-secondary w-full sm:w-auto"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={deleteCustomer}
-                disabled={isDeletingCustomer}
-                className="button-danger w-full sm:w-auto"
-              >
-                {isDeletingCustomer ? 'Memproses...' : 'Ya, Nonaktifkan'}
-              </button>
-            </div>
-          </div>
-        </Modal>
+        />
       )}
 
       {mapCustomer && (

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
-import { CalendarCheck2, CalendarClock, CalendarDays, Layers, Search, UsersRound } from 'lucide-react'
+import { CalendarCheck2, CalendarClock, CalendarDays, Layers, RotateCcw, Search, SlidersHorizontal, UsersRound, X } from 'lucide-react'
 import StatusBadge from '../components/StatusBadge'
+import StatCard from '../components/StatCard'
+import SectionHeader from '../components/SectionHeader'
 import { formatDate, getCustomer, localDateKey } from '../data/workspace'
 import {
   calculateProcessMetrics,
@@ -35,66 +37,25 @@ function formatDateTime(iso) {
   }
 }
 
-const TONE = {
-  blue: { icon: 'text-[#00529b]', accent: '#00529b', value: 'text-slate-900' },
-  emerald: { icon: 'text-emerald-600', accent: '#059669', value: 'text-emerald-700' },
-  amber: { icon: 'text-amber-600', accent: '#d97706', value: 'text-amber-700' },
-  sky: { icon: 'text-sky-600', accent: '#0284c7', value: 'text-sky-700' },
-}
-
-function MetricCard({ label, value, helper, icon: Icon, tone = 'blue', featured = false }) {
-  const t = TONE[tone]
-  return (
-    <div
-      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl bg-white p-3.5 transition-all duration-300 hover:-translate-y-0.5 ${featured
-        ? 'border border-[#00529b]/25 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(0,82,155,0.25)]'
-        : 'border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300/80 hover:shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-16px_rgba(15,23,42,0.18)]'
-        }`}
-    >
-      <span
-        className="pointer-events-none absolute inset-x-0 top-0 h-px opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: `linear-gradient(90deg, transparent, ${t.accent}, transparent)` }}
-      />
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-          {label}
-        </span>
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-slate-100 bg-slate-50/80">
-          <Icon size={13.5} strokeWidth={2.2} className={t.icon} />
-        </span>
-      </div>
-      <div className="mt-1.5">
-        <p className={`text-[26px] leading-none font-bold tabular-nums tracking-tight ${t.value}`}>
-          {value}
-        </p>
-        <p className="mt-1 text-[11px] font-medium text-slate-400">{helper}</p>
-      </div>
-    </div>
-  )
-}
-
-function SectionHeader({ icon: Icon, title, subtitle, trailing }) {
-  return (
-    <div className="flex flex-col gap-2 border-b border-slate-200/80 bg-[linear-gradient(180deg,#fbfdff_0%,#f8fafc_100%)] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-[#00529b]/15 bg-[#eaf3fb] text-[#00529b]">
-          <Icon size={14} strokeWidth={2.2} />
-        </span>
-        <div>
-          <h3 className="text-[13px] font-bold tracking-tight text-slate-900">{title}</h3>
-          {subtitle && <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{subtitle}</p>}
-        </div>
-      </div>
-      {trailing && <div className="self-start sm:self-auto">{trailing}</div>}
-    </div>
-  )
-}
-
 function ReportsPage({ customers = [], appointments = [], processes = [] }) {
-  const [fromDate, setFromDate] = useState(monthStart)
-  const [toDate, setToDate] = useState(monthEnd)
+  const defaultFrom = useMemo(() => monthStart(), [])
+  const defaultTo = useMemo(() => monthEnd(), [])
+  const [fromDate, setFromDate] = useState(defaultFrom)
+  const [toDate, setToDate] = useState(defaultTo)
   const [statusFilter, setStatusFilter] = useState('Semua status')
   const [query, setQuery] = useState('')
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false)
+
+  const hasCustomDates = fromDate !== defaultFrom || toDate !== defaultTo
+  const activeFilterCount = (statusFilter !== 'Semua status' ? 1 : 0) + (hasCustomDates ? 1 : 0)
+  const hasAnyFilter = Boolean(query.trim()) || activeFilterCount > 0
+
+  const resetFilters = () => {
+    setFromDate(defaultFrom)
+    setToDate(defaultTo)
+    setStatusFilter('Semua status')
+    setQuery('')
+  }
 
   const processById = useMemo(() => {
     const map = new Map()
@@ -160,63 +121,129 @@ function ReportsPage({ customers = [], appointments = [], processes = [] }) {
         </div>
       </div>
 
-      {/* ── Filter Toolbar ──────────────────────────────────────────── */}
-      <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="form-label">
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">Dari Tanggal</span>
-            <input
-              type="date"
-              value={fromDate}
-              max={toDate}
-              onChange={(event) => setFromDate(event.target.value)}
-              className="form-control py-1 text-xs"
-            />
-          </label>
+      {/* ── Compact Filter Toolbar ──────────────────────────────────── */}
+      <section className="rounded-xl border border-slate-200/85 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+          {/* Primary Search + Mobile Filter Toggle */}
+          <div className="flex items-center gap-2 lg:flex-1">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Cari nasabah, tujuan, atau catatan..."
+                className="form-control !min-h-[38px] pl-9 text-xs"
+                aria-label="Cari riwayat kunjungan"
+              />
+            </div>
 
-          <label className="form-label">
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">Sampai Tanggal</span>
-            <input
-              type="date"
-              value={toDate}
-              min={fromDate}
-              onChange={(event) => setToDate(event.target.value)}
-              className="form-control py-1 text-xs"
-            />
-          </label>
+            <button
+              type="button"
+              onClick={() => setMobileFilterOpen((open) => !open)}
+              aria-expanded={mobileFilterOpen}
+              className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition lg:hidden ${
+                mobileFilterOpen || activeFilterCount > 0
+                  ? 'border-[#00529b]/35 bg-[#eaf3fb] text-[#00529b]'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <SlidersHorizontal size={14} />
+              <span>Filter</span>
+              {activeFilterCount > 0 && (
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-[#00529b] text-[10px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+          </div>
 
-          <label className="form-label">
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">Status Pertemuan</span>
+          {/* Filter Controls: Always 1-row on lg+, Collapsible on Mobile */}
+          <div className={`${mobileFilterOpen ? 'grid' : 'hidden'} grid-cols-1 gap-2 pt-1 sm:grid-cols-3 lg:flex lg:items-center lg:pt-0`}>
             <select
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
-              className="form-control py-1 text-xs"
+              className="form-control !min-h-[38px] text-xs lg:w-40"
+              aria-label="Filter status pertemuan"
             >
               {['Semua status', 'Terjadwal', 'Follow Up', 'Execute', 'Selesai', 'Reschedule', 'Tidak ditemui', 'Batal'].map((status) => (
                 <option key={status}>{status}</option>
               ))}
             </select>
-          </label>
 
-          <label className="form-label">
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">Pencarian Nasabah / Catatan</span>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+            <div className="grid grid-cols-1 gap-2 min-[420px]:flex min-[420px]:items-center min-[420px]:gap-1.5 sm:col-span-2 lg:col-span-1">
               <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Cari nasabah, tujuan, atau catatan..."
-                className="form-control py-1 pl-8 text-xs"
-                aria-label="Cari riwayat kunjungan"
+                type="date"
+                value={fromDate}
+                max={toDate}
+                onChange={(event) => setFromDate(event.target.value)}
+                className="form-control !min-h-[38px] min-w-0 flex-1 text-xs lg:w-[136px] lg:flex-none"
+                aria-label="Dari tanggal"
+              />
+              <span className="hidden shrink-0 text-xs text-slate-400 min-[420px]:inline">–</span>
+              <input
+                type="date"
+                value={toDate}
+                min={fromDate}
+                onChange={(event) => setToDate(event.target.value)}
+                className="form-control !min-h-[38px] min-w-0 flex-1 text-xs lg:w-[136px] lg:flex-none"
+                aria-label="Sampai tanggal"
               />
             </div>
-          </label>
+
+            {hasAnyFilter && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-[#00529b] transition hover:border-[#00529b]/30 hover:bg-[#eaf3fb]"
+              >
+                <RotateCcw size={12} /> Reset
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Active Filter Summary Chips (Mobile & Compact Overview) */}
+        {(statusFilter !== 'Semua status' || hasCustomDates) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 text-[11px]">
+            <span className="text-slate-400">Filter aktif:</span>
+            {statusFilter !== 'Semua status' && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('Semua status')}
+                className="inline-flex items-center gap-1 rounded-full border border-[#00529b]/20 bg-[#eaf3fb] px-2.5 py-0.5 font-semibold text-[#00529b] hover:bg-blue-100/70"
+              >
+                <span>Status: {statusFilter}</span>
+                <X size={11} />
+              </button>
+            )}
+            {hasCustomDates && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFromDate(defaultFrom)
+                  setToDate(defaultTo)
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 font-medium text-slate-700 hover:bg-slate-200/70"
+              >
+                <span>{formatDate(fromDate)} – {formatDate(toDate)}</span>
+                <X size={11} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold text-[#00529b] transition hover:bg-[#eaf3fb] lg:hidden"
+            >
+              <RotateCcw size={11} /> Reset semua
+            </button>
+          </div>
+        )}
       </section>
 
       {/* ── KPI Stat Cards ──────────────────────────────────────────── */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <MetricCard
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
           label="Total Pertemuan"
           value={reportAppointments.length}
           helper={`${processMetrics.totalProcessCount} rangkaian · ${executeCount} Execute`}
@@ -224,26 +251,26 @@ function ReportsPage({ customers = [], appointments = [], processes = [] }) {
           tone="blue"
           featured
         />
-        <MetricCard
+        <StatCard
           label="Pertemuan Selesai"
           value={completedCount}
           helper={`${processMetrics.completedProcessCount} rangkaian tuntas`}
           icon={CalendarCheck2}
           tone="emerald"
         />
-        <MetricCard
+        <StatCard
           label="Hasil Follow Up"
           value={followUpCount}
           helper="Pertemuan lanjutan"
           icon={CalendarClock}
           tone="sky"
         />
-        <MetricCard
+        <StatCard
           label="Reschedule"
           value={rescheduledCount}
           helper="Penjadwalan ulang"
           icon={UsersRound}
-          tone="amber"
+          tone="orange"
         />
       </section>
 

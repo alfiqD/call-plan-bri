@@ -6,12 +6,13 @@ import {
   FileText,
   Info,
   Layers,
-  LoaderCircle,
   Lock,
   MapPin,
   XCircle,
 } from 'lucide-react'
 import Modal from './Modal'
+import FormAlert from './FormAlert'
+import ModalFormFooter from './ModalFormFooter'
 import StatusBadge from './StatusBadge'
 import { recordVisitMeetingOutcome, validateAppointmentApiReady } from '../services/jadwalKunjungan'
 import { getMeetingOutcome } from '../services/visitMetrics'
@@ -541,51 +542,29 @@ function VisitUpdateModal({
           </label>
         </div>
 
-        {error && (
-          <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700" role="alert">
-            {error}
-          </p>
-        )}
+        <FormAlert message={error} />
 
         {/* Footer Actions */}
-        <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-col-reverse justify-end gap-2 border-t border-slate-100 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:mx-0 sm:mb-0 sm:flex-row sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSaving}
-            className="button-secondary !min-h-[44px] w-full disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-          >
-            {isMeetingLocked ? 'Tutup' : 'Batal'}
-          </button>
-          {!isMeetingLocked && (
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="button-orange !min-h-[44px] w-full disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-            >
-              {isSaving ? (
-                <>
-                  <LoaderCircle size={14} className="animate-spin" />
-                  <span>Menyimpan...</span>
-                </>
-              ) : (
-                <span>
-                  {status === 'Selesai'
-                    ? 'Tandai Rangkaian Selesai'
-                    : status === 'Execute'
-                      ? scheduleNextForExecute
-                        ? 'Simpan Execute & Buat Jadwal Lanjutan'
-                        : 'Simpan Hasil (Execute)'
-                      : status === 'Follow Up'
-                        ? 'Simpan & Buat Pertemuan Berikutnya'
-                        : status === 'Reschedule'
-                          ? 'Simpan & Jadwalkan Ulang'
-                          : 'Simpan Hasil Pertemuan'}
-                </span>
-              )}
-            </button>
-          )}
-        </div>
+        <ModalFormFooter
+          onCancel={onClose}
+          cancelLabel={isMeetingLocked ? 'Tutup' : 'Batal'}
+          hideSubmit={isMeetingLocked}
+          loading={isSaving}
+          submitVariant="primary"
+          submitLabel={
+            status === 'Selesai'
+              ? 'Tandai Rangkaian Selesai'
+              : status === 'Execute'
+                ? scheduleNextForExecute
+                  ? 'Simpan Execute & Buat Jadwal Lanjutan'
+                  : 'Simpan Hasil (Execute)'
+                : status === 'Follow Up'
+                  ? 'Simpan & Buat Pertemuan Berikutnya'
+                  : status === 'Reschedule'
+                    ? 'Simpan & Jadwalkan Ulang'
+                    : 'Simpan Hasil Pertemuan'
+          }
+        />
       </form>
     </Modal>
   )

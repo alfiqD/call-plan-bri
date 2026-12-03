@@ -3,6 +3,24 @@ import { isSupabaseConfigured, supabase } from '../services/supabase'
 import { AuthContext } from './authContextInstance'
 import { AUDIT_ACTIONS, ENTITY_TYPES, recordAuditEvent } from '../services/auditLog'
 
+const PROFILE_FOCUS_THROTTLE_MS = 30 * 1000
+
+function hasProfileChanged(prev, next) {
+  if (prev === next) return false
+  if (!prev || !next) return true
+  return (
+    prev.id !== next.id ||
+    prev.nama !== next.nama ||
+    prev.email !== next.email ||
+    prev.role !== next.role ||
+    prev.jenis_rm !== next.jenis_rm ||
+    prev.status !== next.status ||
+    prev.assigned_area !== next.assigned_area ||
+    prev.approved_at !== next.approved_at ||
+    prev.updated_at !== next.updated_at
+  )
+}
+
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [user, setUser] = useState(null)
@@ -11,6 +29,16 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState('')
   const activeProfileFetches = useRef(new Map())
   const activeUserIdRef = useRef(null)
+  const activeProfileRef = useRef(null)
+  const lastFocusProfileCheckRef = useRef(0)
+
+  const updateProfileIfChanged = useCallback((nextProfile) => {
+    if (!hasProfileChanged(activeProfileRef.current, nextProfile)) {
+      return
+    }
+    activeProfileRef.current = nextProfile
+    setProfile(nextProfile)
+  }, [])
 
   const fetchProfile = useCallback(async (userId, userEmail) => {
     if (!supabase || !userId) return null
@@ -61,9 +89,9 @@ export function AuthProvider({ children }) {
     if (!user) return
     setIsLoading(true)
     const updated = await fetchProfile(user.id, user.email)
-    if (updated) setProfile(updated)
+    if (updated) updateProfileIfChanged(updated)
     setIsLoading(false)
-  }, [fetchProfile, user])
+  }, [fetchProfile, updateProfileIfChanged, user])
 
   useEffect(() => {
     let isMounted = true
@@ -73,67 +101,43 @@ export function AuthProvider({ children }) {
       return undefined
     }
 
-    // Check initial active Supabase session
-    supabase.auth.getSession().then(async ({ data: { session: initSession }, error }) => {
-      if (!isMounted) return
-      if (error) {
-        console.error('Gagal membaca sesi Supabase:', error)
-        setAuthError(error.message)
-      }
+    // Track deferred async tasks so nothing runs after unmount
+    const pendingTimers = new Set()
+    const scheduleAsyncTask = (task) => {
+      const timerId = window.setTimeout(async () => {
+        pendingTimers.delete(timerId)
+        if (!isMounted) return
+        try {
+          await task()
+        } catch (err) {
+          console.error('Error pada proses autentikasi latar belakang:', err)
+        }
+      }, 0)
+      pendingTimers.add(timerId)
+    }
 
-      if (initSession?.user) {
-        const userProfile = await fetchProfile(initSession.user.id, initSession.user.email)
-        if (isMounted) {
-          activeUserIdRef.current = initSession.user.id
-          setSession(initSession)
-          setUser(initSession.user)
-          setProfile(userProfile)
-          setIsLoading(false)
-        }
-      } else {
-        if (isMounted) {
-          activeUserIdRef.current = null
-          setSession(null)
-          setUser(null)
-          setProfile(null)
-          setIsLoading(false)
-        }
-      }
-    })
-
-    // Listen for auth state changes from Supabase
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, newSession) => {
-      if (!isMounted) return
-      if (newSession?.user) {
-        if (event === 'TOKEN_REFRESHED' && activeUserIdRef.current === newSession.user.id) {
-          setSession(newSession)
-          return
-        }
-        activeUserIdRef.current = newSession.user.id
-        setIsLoading(true)
-        const userProfile = await fetchProfile(newSession.user.id, newSession.user.email)
-        if (isMounted) {
-          setSession(newSession)
-          setUser(newSession.user)
-          setProfile(userProfile)
-          setIsLoading(false)
-        }
-      } else {
-        if (isMounted) {
-          activeUserIdRef.current = null
-          setSession(null)
-          setUser(null)
-          setProfile(null)
-          setIsLoading(false)
-        }
-      }
-    })
-
-    // Realtime listener for profiles table
+    // Realtime listener for profiles table (singleton per active userId — never recreated on focus)
     let profileChannel = null
+    let subscribedUserId = null
+
+    const teardownRealtime = () => {
+      if (profileChannel && supabase) {
+        supabase.removeChannel(profileChannel)
+      }
+      profileChannel = null
+      subscribedUserId = null
+    }
+
     const setupRealtime = (userId) => {
-      if (!userId || !supabase) return
-      if (profileChannel) supabase.removeChannel(profileChannel)
+      if (!userId || !supabase) {
+        teardownRealtime()
+        return
+      }
+      if (profileChannel && subscribedUserId === userId) {
+        return
+      }
+      teardownRealtime()
+      subscribedUserId = userId
       profileChannel = supabase
         .channel(`public-profiles-user-${userId}`)
         .on(
@@ -145,32 +149,169 @@ export function AuthProvider({ children }) {
             filter: `id=eq.${userId}`,
           },
           (payload) => {
-            if (isMounted && payload.new) {
-              setProfile(payload.new)
+            if (
+              isMounted &&
+              payload.new &&
+              activeUserIdRef.current === userId &&
+              payload.new.id === userId
+            ) {
+              updateProfileIfChanged(payload.new)
             }
           }
         )
         .subscribe()
     }
 
+    const clearAuthState = () => {
+      teardownRealtime()
+      activeUserIdRef.current = null
+      activeProfileRef.current = null
+      setSession(null)
+      setUser(null)
+      setProfile(null)
+      setIsLoading(false)
+    }
+
+    const isProfileResultStillCurrent = (targetUserId, fetchedProfile) => {
+      if (!isMounted) return false
+      if (activeUserIdRef.current !== targetUserId) return false
+      if (fetchedProfile && fetchedProfile.id && fetchedProfile.id !== targetUserId) return false
+      return true
+    }
+
+    // Check initial active Supabase session
+    supabase.auth.getSession().then(async ({ data: { session: initSession }, error }) => {
+      if (!isMounted) return
+      if (error) {
+        console.error('Gagal membaca sesi Supabase:', error)
+        setAuthError(error.message)
+      }
+
+      if (initSession?.user) {
+        const targetUserId = initSession.user.id
+        activeUserIdRef.current = targetUserId
+        setupRealtime(targetUserId)
+        const userProfile = await fetchProfile(targetUserId, initSession.user.email)
+        if (!isProfileResultStillCurrent(targetUserId, userProfile)) return
+        setSession(initSession)
+        setUser(initSession.user)
+        updateProfileIfChanged(userProfile)
+        setIsLoading(false)
+      } else {
+        if (isMounted) {
+          clearAuthState()
+        }
+      }
+    })
+
+    // Synchronous onAuthStateChange callback (no awaited Supabase calls inside callback to prevent GoTrue auth-lock deadlock)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (!isMounted) return
+
+      if (event === 'SIGNED_OUT' || !newSession?.user) {
+        clearAuthState()
+        return
+      }
+
+      const nextUserId = newSession.user.id
+      const nextUserEmail = newSession.user.email
+      const isAccountSwitch =
+        Boolean(activeUserIdRef.current) && activeUserIdRef.current !== nextUserId
+      const isSameActiveUser =
+        activeUserIdRef.current === nextUserId && activeProfileRef.current?.id === nextUserId
+
+      // Same authenticated user with verified matching profile:
+      // never flip isLoading to true or unmount MainWorkspace.
+      if (isSameActiveUser) {
+        setupRealtime(nextUserId)
+        setSession(newSession)
+        if (event === 'TOKEN_REFRESHED') {
+          return
+        }
+        setUser((prev) =>
+          prev?.id === nextUserId && prev?.updated_at === newSession.user.updated_at
+            ? prev
+            : newSession.user
+        )
+        if (event === 'USER_UPDATED') {
+          scheduleAsyncTask(async () => {
+            const userProfile = await fetchProfile(nextUserId, nextUserEmail)
+            if (userProfile && isProfileResultStillCurrent(nextUserId, userProfile)) {
+              updateProfileIfChanged(userProfile)
+            }
+          })
+        }
+        return
+      }
+
+      // Account switch: explicitly clear old profile & channel before loading new account
+      if (isAccountSwitch) {
+        teardownRealtime()
+        activeProfileRef.current = null
+        setProfile(null)
+      }
+
+      // Initial login or account switch: defer Supabase profile query outside auth callback
+      activeUserIdRef.current = nextUserId
+      setupRealtime(nextUserId)
+      setIsLoading(true)
+
+      scheduleAsyncTask(async () => {
+        const userProfile = await fetchProfile(nextUserId, nextUserEmail)
+        if (!isProfileResultStillCurrent(nextUserId, userProfile)) return
+        setSession(newSession)
+        setUser(newSession.user)
+        updateProfileIfChanged(userProfile)
+        setIsLoading(false)
+      })
+    })
+
     const handleWindowFocus = async () => {
-      if (!supabase) return
-      const activeUser = (await supabase.auth.getSession())?.data?.session?.user
-      if (activeUser && isMounted) {
+      if (!supabase || !isMounted) return
+      const now = Date.now()
+      if (now - lastFocusProfileCheckRef.current < PROFILE_FOCUS_THROTTLE_MS) {
+        return
+      }
+      lastFocusProfileCheckRef.current = now
+
+      try {
+        const activeUser = (await supabase.auth.getSession())?.data?.session?.user
+        if (!isMounted) return
+
+        if (!activeUser) {
+          if (activeUserIdRef.current) {
+            clearAuthState()
+          }
+          return
+        }
+
+        // Only refresh profile silently if session user matches active user
+        if (activeUserIdRef.current && activeUserIdRef.current !== activeUser.id) {
+          return
+        }
+
         setupRealtime(activeUser.id)
         const updated = await fetchProfile(activeUser.id, activeUser.email)
-        if (updated && isMounted) setProfile(updated)
+        if (updated && isProfileResultStillCurrent(activeUser.id, updated)) {
+          updateProfileIfChanged(updated)
+        }
+      } catch (err) {
+        console.warn('Gagal memeriksa status profil saat jendela aktif:', err)
       }
     }
     window.addEventListener('focus', handleWindowFocus)
 
     return () => {
       isMounted = false
+      for (const timerId of pendingTimers) {
+        window.clearTimeout(timerId)
+      }
+      pendingTimers.clear()
       subscription.unsubscribe()
       window.removeEventListener('focus', handleWindowFocus)
-      if (profileChannel) supabase.removeChannel(profileChannel)
+      teardownRealtime()
     }
-  }, [fetchProfile])
+  }, [fetchProfile, updateProfileIfChanged])
 
   const signIn = async (email, password, rememberMe = true) => {
     setAuthError('')
@@ -216,7 +357,7 @@ export function AuthProvider({ children }) {
     setSession(data.session)
     activeUserIdRef.current = data.user?.id || null
     setUser(data.user)
-    setProfile(loadedProfile)
+    updateProfileIfChanged(loadedProfile)
     setIsLoading(false)
 
     void recordAuditEvent({
@@ -309,6 +450,7 @@ export function AuthProvider({ children }) {
 
       setSession(null)
       activeUserIdRef.current = null
+      activeProfileRef.current = null
       setUser(null)
       setProfile(null)
       setAuthError('')

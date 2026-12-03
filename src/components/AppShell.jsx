@@ -199,7 +199,7 @@ function AppShell({
               <button
                 type="button"
                 onClick={() => navigate('schedule')}
-                className="hidden items-center gap-1.5 rounded-lg bg-[#00529b] px-3 py-1.5 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#00447f] active:translate-y-px sm:inline-flex"
+                className="button-orange !hidden !min-h-[34px] px-3 text-xs sm:!inline-flex"
               >
                 <CalendarPlus size={14} />
                 <span>Buat Jadwal</span>

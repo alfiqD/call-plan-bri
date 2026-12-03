@@ -20,6 +20,9 @@ import {
 } from 'lucide-react'
 import FollowUpFormModal from '../components/FollowUpFormModal'
 import CompleteFollowUpModal from '../components/CompleteFollowUpModal'
+import ConfirmDialog from '../components/ConfirmDialog'
+import StatCard from '../components/StatCard'
+import StatusBadge from '../components/StatusBadge'
 import VisitUpdateModal from '../components/VisitUpdateModal'
 import CustomerActivityTimelineModal from '../components/CustomerActivityTimelineModal'
 import { formatDate, localDateKey } from '../data/workspace'
@@ -36,46 +39,6 @@ const typeIcons = {
   'Melengkapi Dokumen': FileCheck2,
   'Penawaran Produk': BellRing,
   Lainnya: CalendarClock,
-}
-
-const TONE = {
-  blue: { icon: 'text-[#00529b]', accent: '#00529b', value: 'text-slate-900' },
-  emerald: { icon: 'text-emerald-600', accent: '#059669', value: 'text-emerald-700' },
-  amber: { icon: 'text-amber-600', accent: '#d97706', value: 'text-amber-700' },
-  rose: { icon: 'text-rose-600', accent: '#e11d48', value: 'text-rose-700' },
-}
-
-function MetricCard({ label, value, helper, icon: Icon, tone = 'blue', active, onClick }) {
-  const t = TONE[tone]
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl bg-white p-3.5 text-left transition-all duration-300 hover:-translate-y-0.5 ${active
-        ? 'border border-[#00529b]/40 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(0,82,155,0.28)] ring-1 ring-[#00529b]/20'
-        : 'border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300/80 hover:shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-16px_rgba(15,23,42,0.18)]'
-        }`}
-    >
-      <span
-        className="pointer-events-none absolute inset-x-0 top-0 h-px opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: `linear-gradient(90deg, transparent, ${t.accent}, transparent)` }}
-      />
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-          {label}
-        </span>
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-slate-100 bg-slate-50/80">
-          <Icon size={13.5} strokeWidth={2.2} className={t.icon} />
-        </span>
-      </div>
-      <div className="mt-1.5">
-        <p className={`text-[26px] leading-none font-bold tabular-nums tracking-tight ${t.value}`}>
-          {value}
-        </p>
-        <p className="mt-1 text-[11px] font-medium text-slate-400">{helper}</p>
-      </div>
-    </button>
-  )
 }
 
 function FollowUpPage({
@@ -165,14 +128,32 @@ function FollowUpPage({
     })
   }, [activeOnlyFollowUps, activeFilter, today, searchQuery, customers])
 
-  const handleCancelClick = async (item) => {
-    if (window.confirm(`Batalkan agenda tindak lanjut untuk ${item.customerName || 'nasabah ini'}? Riwayat tetap disimpan dengan status Dibatalkan.`)) {
-      try {
-        await onCancelFollowUp(item.id)
-        onNotify?.('Agenda Follow-up dibatalkan (riwayat tetap tersimpan).')
-      } catch (err) {
-        alert(err instanceof Error ? err.message : 'Gagal membatalkan follow-up.')
-      }
+  const [cancelTarget, setCancelTarget] = useState(null)
+  const [isCancelling, setIsCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState('')
+
+  const handleCancelClick = (item) => {
+    setCancelError('')
+    setCancelTarget(item)
+  }
+
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget) return
+    setCancelError('')
+    setIsCancelling(true)
+    try {
+      await onCancelFollowUp(cancelTarget.id)
+      setCancelTarget(null)
+      onNotify?.({
+        type: 'warning',
+        message: 'Agenda Follow-up dibatalkan (riwayat tetap tersimpan).',
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membatalkan follow-up.'
+      setCancelError(msg)
+      onNotify?.({ type: 'error', message: msg })
+    } finally {
+      setIsCancelling(false)
     }
   }
 
@@ -215,7 +196,7 @@ function FollowUpPage({
         <button
           type="button"
           onClick={() => setActiveModal({ type: 'create' })}
-          className="inline-flex min-h-[40px] items-center gap-1.5 self-start rounded-lg bg-[#00529b] px-3.5 py-2 text-xs font-semibold text-white shadow-[0_1px_1px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-[#00447f] active:translate-y-px sm:self-auto"
+          className="button-orange !min-h-[40px] self-start px-3.5 text-xs sm:self-auto"
         >
           <Plus size={15} /> Tambah Follow-up
         </button>
@@ -223,71 +204,86 @@ function FollowUpPage({
 
       {/* ── Metric Cards ────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <MetricCard
+        <StatCard
           label="Hari Ini"
           value={metrics.todayCount}
-          helper="Jatuh tempo"
+          helper="Jatuh tempo hari ini"
           icon={Clock}
-          tone="amber"
+          tone="orange"
           active={activeFilter === 'Hari Ini'}
           onClick={() => setActiveFilter('Hari Ini')}
         />
-        <MetricCard
+        <StatCard
           label="Terlambat"
           value={metrics.overdueCount}
-          helper="Melewati batas"
+          helper="Melewati jadwal"
           icon={AlertTriangle}
           tone="rose"
           active={activeFilter === 'Terlambat'}
           onClick={() => setActiveFilter('Terlambat')}
         />
-        <MetricCard
+        <StatCard
           label="Mendatang"
           value={metrics.upcomingCount}
-          helper="Agenda lanjutan"
+          helper="Agenda terjadwal"
           icon={CalendarClock}
-          tone="blue"
+          tone="sky"
           active={activeFilter === 'Mendatang'}
           onClick={() => setActiveFilter('Mendatang')}
         />
-        <MetricCard
+        <StatCard
           label="Total Aktif"
           value={activeOnlyFollowUps.length}
-          helper="Agenda berjalan"
+          helper="Seluruh agenda berjalan"
           icon={Layers}
-          tone="emerald"
+          tone="blue"
+          featured
           active={activeFilter === 'Semua Aktif'}
           onClick={() => setActiveFilter('Semua Aktif')}
         />
       </div>
 
       {/* ── Filter Tabs & Search ────────────────────────────────────── */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:flex-row md:items-center md:justify-between">
-        <div className="relative w-full md:max-w-md">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+      <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/85 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:flex-row md:items-center md:justify-between">
+        <div className="relative min-w-0 flex-1 md:max-w-md">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari nama nasabah, rangkaian proses, atau catatan..."
-            className="form-control pl-9 text-xs"
+            className="form-control !min-h-[38px] pl-9 text-xs"
           />
         </div>
 
-        <div className="no-scrollbar flex w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200/80 bg-slate-50 p-1 sm:w-auto">
-          {['Semua Aktif', 'Hari Ini', 'Terlambat', 'Mendatang'].map((tab) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="no-scrollbar flex w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200/80 bg-slate-50 p-1 sm:w-auto">
+            {['Semua Aktif', 'Hari Ini', 'Terlambat', 'Mendatang'].map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveFilter(tab)}
+                className={`min-h-[32px] shrink-0 whitespace-nowrap rounded-[6px] px-3 py-1 text-xs font-semibold transition-all ${activeFilter === tab
+                  ? 'bg-white text-[#00529b] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                  : 'text-slate-500 hover:text-slate-800'
+                  }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+          {(searchQuery.trim() || activeFilter !== 'Semua Aktif') && (
             <button
-              key={tab}
               type="button"
-              onClick={() => setActiveFilter(tab)}
-              className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-all ${activeFilter === tab
-                ? 'bg-white text-[#00529b] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
-                : 'text-slate-500 hover:text-slate-800'
-                }`}
+              onClick={() => {
+                setSearchQuery('')
+                setActiveFilter('Semua Aktif')
+              }}
+              className="inline-flex min-h-[34px] items-center rounded-lg px-2.5 text-xs font-semibold text-[#00529b] transition hover:bg-[#eaf3fb]"
             >
-              {tab}
+              Reset
             </button>
-          ))}
+          )}
         </div>
       </div>
 
@@ -496,58 +492,61 @@ function FollowUpPage({
                   : 'border border-slate-200/80'
                   }`}
               >
-                <div className="p-4">
+                <div className="p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-[#00529b]/15 bg-[#eaf3fb] text-[10px] font-bold text-[#00529b]">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#00529b]/15 bg-[#eaf3fb] text-[10px] font-bold text-[#00529b]">
                         {(customer?.name || item.customerName || 'N').slice(0, 2).toUpperCase()}
                       </span>
                       <div className="min-w-0">
                         <p className="truncate text-[13px] font-semibold text-slate-900">
                           {customer?.name || item.customerName || `Nasabah #${item.customerId}`}
                         </p>
-                        {item.linkedAppointment && (
-                          <p className="truncate text-[10.5px] font-medium text-[#00529b]">
-                            Pertemuan #{item.linkedAppointment.meetingSequence || 1} · {item.linkedProcess?.title || item.linkedAppointment.purpose}
-                          </p>
-                        )}
-                        <p className="truncate font-mono text-[10.5px] tabular-nums text-slate-400">
+                        <p className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-slate-500">
                           {formatDate(item.date)} · {item.time}
                         </p>
                       </div>
                     </div>
 
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[9.5px] font-bold ${isCompleted
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : isCanceled
-                          ? 'border-slate-200 bg-slate-50 text-slate-600'
-                          : isOverdue
-                            ? 'border-rose-200 bg-rose-50 text-rose-700'
-                            : 'border-blue-200 bg-blue-50 text-[#00529b]'
-                        }`}
-                    >
-                      {isCompleted ? 'Selesai' : isCanceled ? 'Dibatalkan' : isOverdue ? 'Terlambat' : item.status}
-                    </span>
+                    <StatusBadge
+                      status={
+                        isCompleted
+                          ? 'Selesai'
+                          : isCanceled
+                            ? 'Dibatalkan'
+                            : isOverdue
+                              ? 'Terlambat'
+                              : isDueToday
+                                ? 'Hari Ini'
+                                : 'Mendatang'
+                      }
+                    />
                   </div>
 
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
-                    <span className="inline-flex items-center gap-1 rounded border border-slate-200/80 bg-slate-50 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-700">
+                  {item.linkedAppointment && (
+                    <p className="mt-2 truncate text-[11px] font-medium text-[#00529b]">
+                      Pertemuan #{item.linkedAppointment.meetingSequence || 1} · {item.linkedProcess?.title || item.linkedAppointment.purpose}
+                    </p>
+                  )}
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-slate-700">
                       <IconComponent size={11} className="text-[#00529b]" />
                       {item.type}
                     </span>
-                    <span className="rounded border border-slate-200/80 bg-slate-50 px-1.5 py-0.5 text-[9.5px] text-slate-600">
-                      {item.priority}
+                    <span
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                        item.priority === 'Tinggi'
+                          ? 'border-rose-200 bg-rose-50 text-rose-700'
+                          : 'border-slate-200/80 bg-slate-50 text-slate-600'
+                      }`}
+                    >
+                      Prioritas {item.priority}
                     </span>
-                    {isDueToday && (
-                      <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800">
-                        Hari Ini
-                      </span>
-                    )}
                   </div>
 
                   {item.notes && (
-                    <p className="mt-2 line-clamp-2 text-[11.5px] text-slate-600">{item.notes}</p>
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">{item.notes}</p>
                   )}
 
                   {item.resultNotes && (
@@ -674,6 +673,29 @@ function FollowUpPage({
               process: proc,
               customer: activeModal.customer,
             })
+          }}
+        />
+      )}
+      {cancelTarget && (
+        <ConfirmDialog
+          isOpen={Boolean(cancelTarget)}
+          title="Batalkan Agenda Follow-up"
+          description="Agenda akan dikeluarkan dari daftar aktif."
+          message={`Batalkan agenda tindak lanjut untuk ${cancelTarget.customerName || 'nasabah ini'}?`}
+          detail="Riwayat tindak lanjut tidak dihapus dan tetap tersimpan di sistem dengan status Dibatalkan."
+          variant="warning"
+          confirmLabel="Ya, Batalkan Agenda"
+          cancelLabel="Kembali"
+          confirmIcon={XCircle}
+          loading={isCancelling}
+          loadingLabel="Membatalkan..."
+          error={cancelError}
+          onConfirm={handleConfirmCancel}
+          onClose={() => {
+            if (!isCancelling) {
+              setCancelTarget(null)
+              setCancelError('')
+            }
           }}
         />
       )}
